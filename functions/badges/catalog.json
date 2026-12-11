@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "badges": [
     {
       "id": "welcome",
@@ -306,6 +306,50 @@
       "points": 50,
       "service": "fantasy",
       "criteria": { "type": "count", "metric": "fantasy.season.high_score", "threshold": 1, "service": "fantasy" }
+    },
+    {
+      "id": "first-take",
+      "name": "First Take",
+      "description": "Enhanced your first recording in Audio Enhancer.",
+      "icon": "🎚️",
+      "category": "Creators",
+      "tier": "bronze",
+      "points": 20,
+      "service": "audio-enhancer",
+      "criteria": { "type": "count", "metric": "recording.enhanced", "threshold": 1, "service": "audio-enhancer" }
+    },
+    {
+      "id": "word-for-word",
+      "name": "Word for Word",
+      "description": "Transcribed your first recording in Audio Enhancer.",
+      "icon": "📝",
+      "category": "Creators",
+      "tier": "bronze",
+      "points": 15,
+      "service": "audio-enhancer",
+      "criteria": { "type": "count", "metric": "recording.transcribed", "threshold": 1, "service": "audio-enhancer" }
+    },
+    {
+      "id": "final-cut",
+      "name": "Final Cut",
+      "description": "Exported your first edited recording from Audio Enhancer.",
+      "icon": "✂️",
+      "category": "Creators",
+      "tier": "bronze",
+      "points": 25,
+      "service": "audio-enhancer",
+      "criteria": { "type": "count", "metric": "recording.exported", "threshold": 1, "service": "audio-enhancer" }
+    },
+    {
+      "id": "studio-regular",
+      "name": "Studio Regular",
+      "description": "Exported 10 edited recordings from Audio Enhancer.",
+      "icon": "🎧",
+      "category": "Creators",
+      "tier": "silver",
+      "points": 75,
+      "service": "audio-enhancer",
+      "criteria": { "type": "count", "metric": "recording.exported", "threshold": 10, "service": "audio-enhancer" }
     }
   ]
 }

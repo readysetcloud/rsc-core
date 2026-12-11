@@ -10,7 +10,8 @@ describe('readySetCloudServices', () => {
       'bootcamp',
       'olivias-garden-foundation',
       'fantasy',
-      'updraft'
+      'updraft',
+      'audio-enhancer'
     ]);
   });
 });
@@ -28,5 +29,12 @@ describe('updraft service entry', () => {
     const updraft = readySetCloudServices.find((service) => service.id === 'updraft');
     expect(updraft?.href).toBe('https://updraft.readysetcloud.io');
     expect(updraft?.active).toBe(true);
+  });
+});
+
+describe('audio-enhancer service entry', () => {
+  it('points at its production domain', () => {
+    const audio = readySetCloudServices.find((service) => service.id === 'audio-enhancer');
+    expect(audio?.href).toBe('https://audio.readysetcloud.io');
   });
 });

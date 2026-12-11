@@ -69,6 +69,16 @@
       "category": "Developer Tools",
       "external": true,
       "active": true
+    },
+    {
+      "id": "audio-enhancer",
+      "name": "Audio Enhancer",
+      "href": "https://audio.readysetcloud.io",
+      "description": "Audio app that cleans up spoken recordings and edits them by editing the transcript.",
+      "shortName": "AE",
+      "category": "Creators",
+      "external": true,
+      "active": true
     }
   ]
 }
