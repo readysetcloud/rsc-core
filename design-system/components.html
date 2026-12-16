@@ -133,21 +133,21 @@
       <div class="demo">
         <div class="demo-header">
           <h3>StatusBadge</h3>
-          <p>The sentence-case health pill — for state readouts and threshold flags. One tone class is correct in both themes; the ramps invert for you.</p>
+          <p>The sentence-case health pill — for state readouts and threshold flags. One tone class is correct in both themes; the ramps invert for you. Add <code>role="status"</code> only when a badge's changes should be announced.</p>
         </div>
         <div class="demo-preview">
-          <span class="status-badge status-badge-success" role="status"><span aria-hidden="true">✓</span> Stable</span>
-          <span class="status-badge status-badge-warning" role="status"><span aria-hidden="true">⚠</span> High</span>
-          <span class="status-badge status-badge-error" role="status"><span aria-hidden="true">✕</span> Critical</span>
-          <span class="status-badge status-badge-primary" role="status">Scheduled</span>
-          <span class="status-badge status-badge-neutral" role="status">Draft</span>
+          <span class="status-badge status-badge-success"><span aria-hidden="true">✓</span> Stable</span>
+          <span class="status-badge status-badge-warning"><span aria-hidden="true">⚠</span> High</span>
+          <span class="status-badge status-badge-error"><span aria-hidden="true">✕</span> Critical</span>
+          <span class="status-badge status-badge-primary">Scheduled</span>
+          <span class="status-badge status-badge-neutral">Draft</span>
         </div>
         <div class="demo-code">
 <pre data-lang="react"><code>import { StatusBadge } from '@readysetcloud/ui';
 
 &lt;StatusBadge tone="success" icon="✓"&gt;Stable&lt;/StatusBadge&gt;
 &lt;StatusBadge tone="warning" icon="⚠"&gt;High&lt;/StatusBadge&gt;</code></pre>
-<pre data-lang="html"><code>&lt;span class="status-badge status-badge-success" role="status"&gt;
+<pre data-lang="html"><code>&lt;span class="status-badge status-badge-success"&gt;
   &lt;span aria-hidden="true"&gt;✓&lt;/span&gt; Stable
 &lt;/span&gt;</code></pre>
         </div>
@@ -168,9 +168,9 @@
           <p>Color encodes <em>improvement</em>, not direction — pass <code>invert</code> for metrics where down is good (bounce, unsubscribes). Zero deltas render neutral with no arrow.</p>
         </div>
         <div class="demo-preview">
-          <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 5.5 13 10.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>+6.3%</span>
-          <span class="trend-pill trend-pill-negative"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5 8 10.5 13 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>-2.1%</span>
-          <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5 8 10.5 13 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>-0.4% <span style="opacity:.7">(bounce ↓ = good)</span></span>
+          <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 5.5 13 10.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Trend improving: </span>+6.3%</span>
+          <span class="trend-pill trend-pill-negative"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5 8 10.5 13 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Trend declining: </span>-2.1%</span>
+          <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5 8 10.5 13 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Trend improving: </span>-0.4% <span style="opacity:.7">(bounce ↓ = good)</span></span>
           <span class="trend-pill trend-pill-neutral">No change</span>
         </div>
         <div class="demo-code">
@@ -186,7 +186,7 @@
           stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round"/&gt;
   &lt;/svg&gt;
-  +6.3%
+  &lt;span class="sr-only"&gt;Trend improving: &lt;/span&gt;+6.3%
 &lt;/span&gt;</code></pre>
         </div>
       </div>
@@ -194,7 +194,7 @@
       <div class="demo">
         <div class="demo-header">
           <h3>SegmentedControl</h3>
-          <p>Compact multi-option toggle for comparison baselines, view switches, and filter tabs. State is exposed via <code>aria-pressed</code>. Try it — this one is live.</p>
+          <p>Compact multi-option toggle for comparison baselines, view switches, and filter tabs. State is exposed via <code>aria-pressed</code>; a disabled option can carry a <code>title</code> saying why. Try it — this one is live.</p>
         </div>
         <div class="demo-preview">
           <span style="font-size: 0.75rem; color: rgb(var(--muted-foreground));">Compare to</span>
@@ -237,7 +237,7 @@
                 <div class="stat-tile-label">Open Rate</div>
                 <div class="stat-tile-row">
                   <span class="stat-tile-value">48.0%</span>
-                  <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 5.5 13 10.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>+6.3%</span>
+                  <span class="trend-pill trend-pill-positive"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 5.5 13 10.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Trend improving: </span>+6.3%</span>
                 </div>
               </div>
             </div>
@@ -250,7 +250,7 @@
                 <div class="stat-tile-label">Bounce Rate</div>
                 <div class="stat-tile-row">
                   <span class="stat-tile-value">6.2%</span>
-                  <span class="status-badge status-badge-warning" role="status"><span aria-hidden="true">⚠</span> High</span>
+                  <span class="status-badge status-badge-warning"><span aria-hidden="true">⚠</span> High</span>
                 </div>
               </div>
             </div>
@@ -295,7 +295,7 @@
       &lt;div class="stat-tile-label"&gt;Open Rate&lt;/div&gt;
       &lt;div class="stat-tile-row"&gt;
         &lt;span class="stat-tile-value"&gt;48.0%&lt;/span&gt;
-        &lt;span class="trend-pill trend-pill-positive"&gt;+6.3%&lt;/span&gt;
+        &lt;span class="trend-pill trend-pill-positive"&gt;&lt;span class="sr-only"&gt;Trend improving: &lt;/span&gt;+6.3%&lt;/span&gt;
       &lt;/div&gt;
     &lt;/div&gt;
   &lt;/div&gt;
@@ -476,7 +476,7 @@
       <div class="demo">
         <div class="demo-header">
           <h3>Toast</h3>
-          <p>Transient confirmations, bottom-right (full-width on phones). Mount <code>ToastProvider</code> once; errors linger 8s, others 5s.</p>
+          <p>Transient confirmations, bottom-right (full-width on phones). Mount <code>ToastProvider</code> once; errors linger 8s, others 5s. Set <code>--toast-offset-bottom</code> on <code>:root</code> to clear a fixed bottom bar.</p>
         </div>
         <div class="demo-preview demo-preview-plain" style="align-items: flex-start;">
           <div class="toast toast-success" style="position: static;">Subscriber imported.</div>

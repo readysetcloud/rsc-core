@@ -22,7 +22,7 @@ Source lives in `rsc-core/ui`. **Never fork or copy this code into an app — ch
 3. **Don't re-implement components that exist here.** If an app needs a variant, add it to this package first.
 4. **Respect the responsive contract.** Components ship with 44px touch targets, ≥16px mobile inputs, fluid type, and safe-area handling. Don't override these down. The base layer does not clip `html`/`body` horizontally (clipping made `body` a scroll container and broke `position: sticky`), so an element wider than a phone shows up as horizontal scroll — fix the element, don't clip the page.
 5. **Don't change the `rsc:auth` session contract** (`{idToken, refreshToken, expiresAt}` in localStorage under key `rsc:auth`). The vanilla course pages and the platform share sessions through it. Change it only deliberately, on both sides, in this package.
-6. **Dark mode** is system-preference by default with `<html data-theme="dark|light">` override. Never implement a separate theming mechanism.
+6. **Dark mode** is system-preference by default with `<html data-theme="dark|light">` override. `AppNav` applies and remembers the visitor's choice (localStorage `rsc:theme`). Never implement a separate theming mechanism.
 7. **Never stack `dark:` variants on token colors.** The token scales AUTO-INVERT in dark mode (`--success-100` flips dark, `--success-900` flips light), so a single token class (`bg-success-100 text-success-800`) is already correct in both themes. Adding a Tailwind `dark:` override on top double-inverts and washes out contrast. If a component looks wrong in dark mode, fix the token usage — don't add `dark:`.
 
 ## Install (React apps)
@@ -52,6 +52,16 @@ module.exports = {
 
 The preset aliases `blue`→primary, `green`/`teal`→success, `red`/`rose`→error, `orange`/`amber`/`yellow`→warning, `gray`/`slate`→secondary, so existing utility classes stay on-brand during migration without a rename sweep.
 
+**Headings.** The package sizes `h1`–`h4` (fluid size + weight). Tailwind's
+preflight resets headings, so the preset puts the scale back in the `base`
+layer; a utility (`text-lg`, `font-medium`) or your own heading rule still wins.
+Without the preset, Tailwind v3 apps have to size headings themselves.
+
+**Favicon.** Use the shipped brand mark instead of drawing one. In a Vite
+`index.html`: `<link rel="icon" type="image/svg+xml" href="/node_modules/@readysetcloud/ui/assets/favicon.svg">`
+(the build copies and hashes it). From code, import `@readysetcloud/ui/favicon.svg`.
+The bare single-color cloud, for masks, is `@readysetcloud/ui/cloud-logo.svg`.
+
 ## Components — `import { ... } from '@readysetcloud/ui'`
 
 All components are typed, accept `className`, and forward standard HTML props.
@@ -66,16 +76,16 @@ All components are typed, accept `className`, and forward standard HTML props.
 | `Field` | `label`, `error`, `hint`, `children: (props) => ReactNode` | Render-prop for wiring custom controls. |
 | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardBody`, `CardFooter` | div props | Compound card. |
 | `Badge` | `variant: 'primary'\|'success'\|'warning'\|'error'\|'neutral'` | Status pill (uppercase mono). |
-| `StatusBadge` | `tone: 'success'\|'warning'\|'error'\|'primary'\|'neutral'`, `icon?` | Sentence-case health/state pill (icon + label, tone-100 bg / tone-800 text). Use for health readouts and threshold flags; use `Badge` for uppercase mono tags. |
-| `TrendPill` | `delta`, `invert?`, `precision?`, `suffix?` | Colored delta chip (`+6.3% ↗`). Color = is the change an improvement; pass `invert` when down is good (bounce, unsubscribes). Zero delta = neutral, no arrow. |
+| `StatusBadge` | `tone: 'success'\|'warning'\|'error'\|'primary'\|'neutral'`, `icon?` | Sentence-case health/state pill (icon + label, tone-100 bg / tone-800 text). Use for health readouts and threshold flags; use `Badge` for uppercase mono tags. Not a live region; pass `role="status"` only on a badge whose changes should be announced. |
+| `TrendPill` | `delta`, `invert?`, `precision?`, `suffix?` | Colored delta chip (`+6.3% ↗`). Color = is the change an improvement; pass `invert` when down is good (bounce, unsubscribes). Zero delta = neutral, no arrow. Screen readers hear "Trend improving/declining" before the value; like `StatusBadge`, not a live region unless you pass `role="status"`. |
 | `TrendSparkline` | `values: number[]` | Decorative aria-hidden trend line with the last point emphasized. Renders null with <2 points. Vanilla: `renderSparkline(el, values)` (also on `window.rscUi`). |
-| `SegmentedControl` | `options: {value,label,disabled?}[]`, `value`, `onChange`, `aria-label` (required) | Compact multi-option toggle (`aria-pressed` buttons on a muted track). For comparison baselines, view switches, filter tabs. |
+| `SegmentedControl` | `options: {value,label,disabled?,title?}[]`, `value`, `onChange`, `aria-label` (required) | Compact multi-option toggle (`aria-pressed` buttons on a muted track). For comparison baselines, view switches, filter tabs. Give a disabled option a `title` saying why; touch and keyboard users don't get tooltips, so also show an essential reason on the page. |
 | `StatTile` | `label`, `value`, `delta?`, `invertDelta?`, `status?: {tone,label}`, `meta?`, `icon?`, `sparkline?` | Dashboard metric tile: uppercase label, display-font value, delta `TrendPill`, threshold `StatusBadge`, caption, and footer sparkline. |
 | `PageHero` (+`PageHeroTitle`, `PageHeroSubtitle`, `PageHeroChips`, `PageHeroChip`) | chip: `tone: 'neutral'\|'primary'\|'success'\|'warning'\|'error'`, `icon?` | Gradient hero band that opens a page (surface→primary wash + blurred accent blob, drawn in CSS) with pill meta chips. |
 | `Alert` | `variant: 'error'\|'success'\|'info'` | `role="alert"` for errors. |
 | `Modal` | `open`, `onClose`, `aria-label` | Native `<dialog>`: Esc/backdrop close, focus trap free. Bottom sheet on ≤640px. |
 | `Drawer` | `side: 'left'\|'right'\|'top'\|'bottom'`, `align: 'start'\|'center'\|'end'`, `tabLabel`, `tabIcon`, `tabTone: 'primary'\|'neutral'`, `size`, `open`/`defaultOpen`/`onOpenChange`, `modal`, `title`, `titleAs`, `hideTab`, `panelClassName`/`bodyClassName`/`tabClassName` | Edge panel with an always-visible tab that rides with it. Uncontrolled unless `open` is passed. Esc closes (page-wide when `modal`, which also dims, locks scroll, and keeps Tab inside); focus moves into the panel on open and back to the tab on close. Children render in a scrollable body. Vanilla equivalent: `enhanceDrawers()`. |
-| `ToastProvider` / `useToast()` | `toast(message, { variant?, duration? })` | Mount provider once at app root. Errors default to 8s, others 5s. |
+| `ToastProvider` / `useToast()` | `toast(message, { variant?, duration? })` | Mount provider once at app root. Errors default to 8s, others 5s. With a fixed bottom bar, set `--toast-offset-bottom` on `:root` (a length with a unit, default `1rem`; the safe-area inset is added) so toasts clear it. |
 | `Spinner` | span props | Inherits `currentColor`. |
 | `Skeleton` | `width`, `height` | Shimmer placeholder. |
 | `EmptyState` | `title`, `description?`, `icon?`, `action?` | |
@@ -134,6 +144,14 @@ Navbar rules:
   action, auth actions) through your router's link for client-side navigation —
   `({ href, ...props }) => <Link to={href} {...props} />`. External items always
   fall back to a plain anchor. The vanilla build always emits anchors.
+- Theme: with no `theme` prop the nav follows the system (or `defaultTheme`)
+  until the visitor uses the toggle, then saves the choice in localStorage under
+  `rsc:theme` and restores it on later visits, over `defaultTheme`. Passing
+  `theme`, or `applyThemeToDocument={false}`, means the app owns it: nothing is
+  read or saved, so persist it from `onThemeChange`. The nav applies a saved
+  theme when it mounts; to avoid a flash before that, add to `<head>`:
+  `<script>try{const t=localStorage.getItem('rsc:theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>`.
+  Same behavior in the vanilla build, where `setTheme()` also saves.
 - `authState="none"` hides all auth controls. `authState="anonymous"` shows
   sign-in/sign-up controls. `authState="authenticated"` shows the profile menu.
 - Auth URLs default to `/login`, `/signup`, and `/logout`; override with

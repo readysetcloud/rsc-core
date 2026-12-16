@@ -31,7 +31,7 @@ import '@readysetcloud/ui/styles.css';
 import '@readysetcloud/ui/fonts.css';
 ```
 
-Dark mode: follows the system by default; force with `<html data-theme="dark">` (same convention the apps already use).
+Dark mode: follows the system by default; force with `<html data-theme="dark">` (same convention the apps already use). `AppNav`'s toggle saves the visitor's choice in localStorage under `rsc:theme`.
 
 ### Tailwind (for your app's own UI)
 
@@ -47,7 +47,15 @@ module.exports = {
 };
 ```
 
-Every preset color resolves through the token CSS variables, so `bg-primary-600` is always on-brand and dark-mode aware. Semantic aliases (`blue`→primary, `red`→error, `gray`→secondary, …) keep existing utility usage working during migration.
+Every preset color resolves through the token CSS variables, so `bg-primary-600` is always on-brand and dark-mode aware. Semantic aliases (`blue`→primary, `red`→error, `gray`→secondary, …) keep existing utility usage working during migration. The preset also restores the package's `h1`–`h4` scale, which Tailwind's preflight would otherwise reset.
+
+### Favicon
+
+`@readysetcloud/ui/favicon.svg` is the brand mark (white cloud on the azure square); `@readysetcloud/ui/cloud-logo.svg` is the bare cloud. In a Vite `index.html`:
+
+```html
+<link rel="icon" type="image/svg+xml" href="/node_modules/@readysetcloud/ui/assets/favicon.svg">
+```
 
 ### Non-React consumers (Hugo, course pages) — hosted assets
 
@@ -62,6 +70,7 @@ ui/<version>/auth.global.js        IIFE — window.rscAuth (~6KB)
 ui/<version>/auth.js               ESM build of the same core
 ui/<version>/nav.global.js         IIFE — window.rscNav (framework-agnostic AppNav)
 ui/<version>/nav.js                ESM build of the same nav
+ui/<version>/assets/favicon.svg    brand mark for <link rel="icon">
 ui/latest/...                      short-cache pointer to the newest version
 ```
 
@@ -123,7 +132,10 @@ hand-rolled headers, one source of truth.
 ESM build serves `import { mountAppNav } from 'https://<assets-host>/ui/0.1.0/nav.js'`.
 
 Publishing runs in the deploy workflows via `scripts/publish-ui-assets.mjs`;
-public read comes from the `PublicReadUiAssets` bucket policy statement.
+public read comes from the `PublicReadUiAssets` bucket policy statement. The
+hosted stylesheet carries the cloud mark inline, because the bucket sends no CORS
+headers and browsers require them for mask images. Pass `--out <dir>` instead of
+`--bucket` to write the files locally and inspect them.
 
 ## Components
 
@@ -278,6 +290,17 @@ provided and hides auth controls otherwise. Auth URLs default to `/login`,
 handled in JavaScript. By default it writes
 `data-theme="light"` or `data-theme="dark"` to `<html>` so the shared tokens
 switch themes consistently across apps.
+
+The toggle starts from the theme actually showing (a `system` theme is resolved
+through `prefers-color-scheme`) and saves the choice in localStorage under
+`rsc:theme`, which wins over `defaultTheme` on later visits. Pass `theme` (or
+`applyThemeToDocument={false}`) to own the theme in the app instead; the nav then
+reads and saves nothing. To apply a saved theme before the app loads, add this to
+`<head>`:
+
+```html
+<script>try{const t=localStorage.getItem('rsc:theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
+```
 
 ## Auth
 

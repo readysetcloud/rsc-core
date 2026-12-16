@@ -29,7 +29,21 @@ const success = withVar('success');
 const warning = withVar('warning');
 const error = withVar('error');
 
+/**
+ * The heading scale from styles/base.css. Preflight resets h1-h6 to inherit,
+ * and it loads after the package stylesheet, so the scale is added back here:
+ * `@layer base` rules follow preflight and still lose to any utility class or
+ * heading rule of the app's own. Keep in step with base.css.
+ */
+const headingScale = {
+  h1: { fontSize: 'clamp(1.75rem, 1.2rem + 2.4vw, 2.75rem)', fontWeight: '700' },
+  h2: { fontSize: 'clamp(1.4rem, 1.05rem + 1.6vw, 2rem)', fontWeight: '700' },
+  h3: { fontSize: 'clamp(1.2rem, 1rem + 0.9vw, 1.5rem)', fontWeight: '600' },
+  h4: { fontSize: 'clamp(1.05rem, 0.95rem + 0.5vw, 1.25rem)', fontWeight: '600' }
+};
+
 module.exports = {
+  plugins: [({ addBase }) => addBase(headingScale)],
   darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {

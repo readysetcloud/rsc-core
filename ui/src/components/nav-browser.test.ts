@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountAppNav, type AppNavHandle } from './nav-browser';
+import { stubSystemTheme } from './theme.testing';
 
 let handle: AppNavHandle | null = null;
 let root: HTMLElement;
@@ -20,6 +21,8 @@ afterEach(() => {
   root.remove();
   document.documentElement.removeAttribute('data-theme');
   document.body.querySelectorAll('dialog').forEach((d) => d.remove());
+  localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 const nav = () => root.querySelector('.app-nav') as HTMLElement;
@@ -150,6 +153,55 @@ describe('mountAppNav', () => {
     handle = mountAppNav(root, { appName: 'RSC', defaultTheme: 'light', applyThemeToDocument: false });
     (root.querySelector('.app-nav-actions .app-nav-icon-btn') as HTMLButtonElement).click();
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+  });
+
+  it('resolves the system theme for the toggle and follows OS changes without rebuilding the nav', () => {
+    const system = stubSystemTheme(false);
+    handle = mountAppNav(root, { appName: 'RSC' });
+    const themeBtn = root.querySelector('.app-nav-actions .app-nav-icon-btn') as HTMLButtonElement;
+    expect(themeBtn.getAttribute('aria-label')).toBe('Switch to dark theme');
+    const moon = themeBtn.innerHTML;
+    system.set(true);
+    expect(root.contains(themeBtn)).toBe(true);
+    expect(themeBtn.getAttribute('aria-label')).toBe('Switch to light theme');
+    expect(themeBtn.innerHTML).not.toBe(moon);
+
+    themeBtn.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    handle.destroy();
+    expect(system.listeners.size).toBe(0);
+  });
+
+  it('remembers the toggle and setTheme() across mounts, over defaultTheme', () => {
+    handle = mountAppNav(root, { appName: 'RSC', defaultTheme: 'light' });
+    expect(localStorage.getItem('rsc:theme')).toBeNull();
+    (root.querySelector('.app-nav-actions .app-nav-icon-btn') as HTMLButtonElement).click();
+    handle.destroy();
+    document.documentElement.removeAttribute('data-theme');
+
+    handle = mountAppNav(root, { appName: 'RSC', defaultTheme: 'light' });
+    expect(handle.getTheme()).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    handle.setTheme('system');
+    handle.destroy();
+
+    handle = mountAppNav(root, { appName: 'RSC', defaultTheme: 'light' });
+    expect(handle.getTheme()).toBe('system');
+  });
+
+  it('neither reads nor saves a choice the page owns', () => {
+    localStorage.setItem('rsc:theme', 'dark');
+    handle = mountAppNav(root, { appName: 'RSC', theme: 'light' });
+    expect(handle.getTheme()).toBe('light');
+    handle.setTheme('light');
+    expect(localStorage.getItem('rsc:theme')).toBe('dark');
+    handle.destroy();
+
+    handle = mountAppNav(root, { appName: 'RSC', defaultTheme: 'light', applyThemeToDocument: false });
+    expect(handle.getTheme()).toBe('light');
+    (root.querySelector('.app-nav-actions .app-nav-icon-btn') as HTMLButtonElement).click();
+    (root.querySelector('.app-nav-actions .app-nav-icon-btn') as HTMLButtonElement).click();
+    expect(localStorage.getItem('rsc:theme')).toBe('dark');
   });
 
   it('toggles the mobile menu collapse class', () => {

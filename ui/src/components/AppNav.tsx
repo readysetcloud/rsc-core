@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode
+} from 'react';
 import { getVisibleServices, readySetCloudServices, type RscService } from '../services/registry';
 import { Badge } from './Badge';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { cx } from './cx';
+import { readStoredTheme, storeTheme, systemPrefersDark, watchSystemTheme } from './theme';
 
 export type AppTheme = 'light' | 'dark' | 'system';
 export type AppNavAuthState = 'none' | 'anonymous' | 'authenticated';
@@ -84,8 +93,20 @@ export interface AppNavProps {
   signInAction?: AppNavAction;
   signUpAction?: AppNavAction;
   signOutAction?: AppNavAction;
+  /**
+   * Controls the theme from the app. The nav then neither reads nor saves the
+   * visitor's choice; persist it yourself from `onThemeChange`.
+   */
   theme?: AppTheme;
+  /**
+   * Theme until the visitor picks one (default `system`). Their pick is saved
+   * in localStorage under `rsc:theme` and wins over this on later visits.
+   */
   defaultTheme?: AppTheme;
+  /**
+   * Write the theme to `<html data-theme>` (default `true`). With `false` the
+   * app owns applying it, so the nav doesn't read or save a choice either.
+   */
   applyThemeToDocument?: boolean;
   actions?: ReactNode;
   onThemeChange?: (theme: AppTheme) => void;
@@ -127,8 +148,15 @@ export function AppNav({
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
-  const [uncontrolledTheme, setUncontrolledTheme] = useState<AppTheme>(defaultTheme);
-  const selectedTheme = theme ?? uncontrolledTheme;
+  const [initialTheme] = useState(defaultTheme);
+  const [chosenTheme, setChosenTheme] = useState<AppTheme | null>(null);
+  // External stores rather than effects: the first client render already has the
+  // saved theme (no flash), and server rendering falls back without a mismatch.
+  const storedTheme = useSyncExternalStore(subscribeToNothing, readStoredTheme, () => null);
+  const prefersDark = useSyncExternalStore(watchSystemTheme, systemPrefersDark, () => false);
+  const remembersTheme = theme === undefined && applyThemeToDocument;
+  const selectedTheme = theme ?? chosenTheme ?? (remembersTheme ? storedTheme : null) ?? initialTheme;
+  const isDark = selectedTheme === 'system' ? prefersDark : selectedTheme === 'dark';
   const visibleServices = useMemo(() => getVisibleServices(services), [services]);
   const visibleNavItems = useMemo(() => navItems.filter((item) => item.visible !== false), [navItems]);
   const navGroups = useMemo(() => groupNavItems(visibleNavItems), [visibleNavItems]);
@@ -165,8 +193,9 @@ export function AppNav({
   }, [closeMenuOnOutsideClick, mobileNavOpen]);
 
   const toggleTheme = () => {
-    const next = selectedTheme === 'dark' ? 'light' : 'dark';
-    if (theme === undefined) setUncontrolledTheme(next);
+    const next = isDark ? 'light' : 'dark';
+    if (theme === undefined) setChosenTheme(next);
+    if (remembersTheme) storeTheme(next);
     onThemeChange?.(next);
   };
 
@@ -249,9 +278,9 @@ export function AppNav({
                 type="button"
                 className="app-nav-icon-btn"
                 onClick={toggleTheme}
-                aria-label={`Switch to ${selectedTheme === 'dark' ? 'light' : 'dark'} theme`}
+                aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}
               >
-                {selectedTheme === 'dark' ? <SunIcon /> : <MoonIcon />}
+                {isDark ? <SunIcon /> : <MoonIcon />}
               </button>
               {showAnonymousControls && (
                 <div className="app-nav-auth-actions">
@@ -338,6 +367,9 @@ export function AppNav({
     </>
   );
 }
+
+/** The saved theme only changes through the toggle, which re-renders by itself. */
+const subscribeToNothing = () => () => {};
 
 interface AppNavGroup {
   section?: string;

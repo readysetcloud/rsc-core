@@ -9,8 +9,13 @@
 /// <reference types="vite/client" />
 import baseCss from '../styles/base.css?raw';
 import componentsCss from '../styles/components.css?raw';
+import favicon from '../assets/favicon.svg?raw';
+import packageJson from '../package.json';
+// @ts-expect-error -- plain CommonJS config, no types
+import tailwindPreset from '../tailwind-preset.cjs';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AppNav } from './components/AppNav';
 import { Drawer, type DrawerSide } from './components/Drawer';
 import { enhanceDrawers } from './components/drawer-dom';
 import { SegmentedControl } from './components/SegmentedControl';
@@ -113,6 +118,94 @@ describe('page overflow', () => {
       expect(style.overflowX).not.toBe('clip');
       expect(style.overflowY).not.toBe('hidden');
     }
+  });
+});
+
+describe('heading scale under Tailwind preflight', () => {
+  const HEADINGS = ['h1', 'h2', 'h3', 'h4'];
+  const PREFLIGHT_HEADINGS = 'h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }';
+  const weights = () =>
+    HEADINGS.map((tag) => getComputedStyle(document.querySelector(tag) as Element).fontWeight);
+
+  /** The CSS the preset's plugins add to Tailwind's base layer, after preflight. */
+  function presetBaseCss(): string {
+    let css = '';
+    const addBase = (rules: Record<string, Record<string, string>>) => {
+      for (const [selector, declarations] of Object.entries(rules)) {
+        const body = Object.entries(declarations)
+          .map(([prop, value]) => `${prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${value};`)
+          .join(' ');
+        css += `${selector} { ${body} }\n`;
+      }
+    };
+    for (const plugin of tailwindPreset.plugins) plugin({ addBase });
+    return css;
+  }
+
+  it('repeats the base.css scale exactly', () => {
+    // Compared as text: jsdom drops clamp() values.
+    const declarations = (css: string) =>
+      HEADINGS.map((tag) => new RegExp(`^${tag} \\{ (font-size: .+; font-weight: \\d+;) \\}$`, 'm').exec(css)?.[1]);
+    expect(declarations(baseCss.replace(/\r/g, ''))).not.toContain(undefined);
+    expect(declarations(presetBaseCss())).toEqual(declarations(baseCss.replace(/\r/g, '')));
+  });
+
+  it('restores the headings preflight reset', () => {
+    document.body.innerHTML = HEADINGS.map((tag) => `<${tag}>Title</${tag}>`).join('');
+    const shipped = weights();
+    addSheet(PREFLIGHT_HEADINGS);
+    expect(weights()).not.toEqual(shipped);
+    addSheet(presetBaseCss());
+    expect(weights()).toEqual(shipped);
+  });
+
+  it('still loses to a utility class and to a later heading rule of the app', () => {
+    document.body.innerHTML = '<h1 class="text-sm">Title</h1><h2>Title</h2>';
+    addSheet('.text-sm { font-size: 14px; }');
+    addSheet(presetBaseCss());
+    addSheet('h2 { font-size: 20px; }');
+    expect(getComputedStyle(document.querySelector('h1') as Element).fontSize).toBe('14px');
+    expect(getComputedStyle(document.querySelector('h2') as Element).fontSize).toBe('20px');
+  });
+});
+
+describe('app nav actions', () => {
+  it('are pushed to the end of the top bar without nav items, but not in the side rail', () => {
+    const { container, rerender } = render(<AppNav appName="RSC" authState="anonymous" />);
+    expect(container.querySelector('.app-nav-links')).toBeNull();
+    const actions = () => getComputedStyle(container.querySelector('.app-nav-actions') as Element);
+    expect(actions().marginLeft).toBe('auto');
+
+    // jsdom skips media queries, so lift the rail's desktop rules out of theirs.
+    const desktop = Array.from((document.head.querySelector('style')!.sheet as CSSStyleSheet).cssRules).filter(
+      (rule): rule is CSSMediaRule => rule instanceof CSSMediaRule && rule.conditionText.includes('min-width: 641px')
+    );
+    addSheet(desktop.flatMap((rule) => Array.from(rule.cssRules).map((inner) => inner.cssText)).join('\n'));
+    rerender(<AppNav appName="RSC" layout="side" />);
+    expect(actions().marginLeft).toMatch(/^0(px)?$/);
+  });
+});
+
+describe('toast offset', () => {
+  it('reads --toast-offset-bottom, defaulting to 1rem', () => {
+    expect(componentsCss).toMatch(
+      /\.toast-viewport \{[^}]*bottom: calc\(var\(--toast-offset-bottom, 1rem\) \+ env\(safe-area-inset-bottom\)\)/
+    );
+  });
+});
+
+describe('published files', () => {
+  it('ships the consumer guide', () => {
+    expect(packageJson.files).toContain('AGENTS.md');
+  });
+
+  it('exports the favicon and the cloud mark from shipped paths', () => {
+    expect(packageJson.exports['./favicon.svg']).toBe('./assets/favicon.svg');
+    expect(packageJson.exports['./cloud-logo.svg']).toBe('./assets/cloud-logo.svg');
+    expect(packageJson.files).toContain('assets');
+    const svg = new DOMParser().parseFromString(favicon, 'image/svg+xml').documentElement;
+    expect(svg.tagName).toBe('svg');
+    expect(svg.getAttribute('viewBox')).toBe('0 0 32 32');
   });
 });
 

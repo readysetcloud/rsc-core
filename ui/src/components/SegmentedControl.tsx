@@ -5,6 +5,8 @@ export interface SegmentedControlOption<T extends string = string> {
   value: T;
   label: ReactNode;
   disabled?: boolean;
+  /** Tooltip, e.g. why a disabled option is unavailable ("Enhance this recording to compare"). */
+  title?: string;
 }
 
 export interface SegmentedControlProps<T extends string = string>
@@ -36,6 +38,7 @@ export function SegmentedControl<T extends string = string>({
           className="segmented-control-option"
           aria-pressed={value === option.value}
           disabled={option.disabled}
+          title={option.title}
           onClick={() => onChange(option.value)}
         >
           {option.label}
