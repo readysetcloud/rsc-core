@@ -37,6 +37,7 @@ export type {
   ServerMessage,
   ClientMessage,
   AgentStreamEventBody,
+  QuickReply,
   SendMessage,
 } from './protocol.js';
 

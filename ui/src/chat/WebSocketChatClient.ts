@@ -1,4 +1,4 @@
-import type { ServerMessage, ServerMessageListener } from './protocol';
+import type { ClientMessage, QuickReply, ServerMessage, ServerMessageListener } from './protocol';
 
 // Framework-agnostic WebSocket client for the AgentCore chat stream. The
 // caller injects a `getConnectionUrl` function that returns the wss:// URL (and,
@@ -83,13 +83,14 @@ export class WebSocketChatClient {
     });
   }
 
-  /** Sends a user request for the given session. */
-  sendQuery(request: string, sessionId: string, userId?: string): void {
+  /** Sends a user request for the given session; pass `reply` when it came from a tapped quick reply. */
+  sendQuery(request: string, sessionId: string, userId?: string, reply?: QuickReply): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.emit('error', { type: 'error', error: 'WebSocket connection is not open' });
       return;
     }
-    this.ws.send(JSON.stringify({ request, session_id: sessionId, user_id: userId }));
+    const message: ClientMessage = { request, session_id: sessionId, user_id: userId, reply };
+    this.ws.send(JSON.stringify(message));
   }
 
   on(type: EventType, listener: ServerMessageListener): void {

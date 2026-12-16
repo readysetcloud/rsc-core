@@ -1,6 +1,7 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
+import type { QuickReply } from './protocol';
 import type { ChatMessage as ChatMessageData } from './useAgentChat';
 
 // A single chat bubble. Presentational only — styled with the token utility
@@ -15,11 +16,21 @@ function Markdown({ children }: { children: string }) {
   );
 }
 
-export function ChatMessage({ message }: { message: ChatMessageData }) {
+export interface ChatMessageProps {
+  message: ChatMessageData;
+  /** Quick replies shown as chips under the bubble. Pass them for the latest agent message only. */
+  suggestions?: readonly QuickReply[];
+  /** Called with the tapped chip. Chips show only when this is set. */
+  onReply?: (reply: QuickReply) => void;
+  /** Shows the chips but does not let them be tapped (e.g. while disconnected). */
+  replyDisabled?: boolean;
+}
+
+export function ChatMessage({ message, suggestions = [], onReply, replyDisabled = false }: ChatMessageProps) {
   const isUser = message.sender === 'user';
 
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+    <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
       <div
         className={[
           'max-w-[80%] rounded-lg px-4 py-2',
@@ -45,6 +56,21 @@ export function ChatMessage({ message }: { message: ChatMessageData }) {
           {message.timestamp.toLocaleTimeString()}
         </div>
       </div>
+      {onReply && suggestions.length > 0 && (
+        <div role="group" aria-label="Suggested replies" className="mt-2 flex max-w-[80%] flex-wrap gap-2">
+          {suggestions.map((reply, index) => (
+            <button
+              key={`${index}-${reply.label}`}
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onReply(reply)}
+              disabled={replyDisabled}
+            >
+              {reply.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

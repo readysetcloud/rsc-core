@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { WebSocketChatClient, type ChatConnectionTarget } from './WebSocketChatClient';
-import type { ConnectionStatus, ServerMessage } from './protocol';
+import type { ConnectionStatus, QuickReply, ServerMessage } from './protocol';
 
 // useAgentChat owns the connection lifecycle (reconnect/backoff), the
 // transport, and the streaming state. An app supplies `getConnectionUrl`
@@ -38,7 +38,11 @@ export interface UseAgentChat {
   currentTool: string | null;
   isLoading: boolean;
   connectionStatus: ConnectionStatus;
+  /** Quick replies to the latest agent message. Empty while a turn runs, and once the user sends anything. */
+  suggestions: QuickReply[];
   sendMessage: (text: string) => void;
+  /** Sends a tapped quick reply: its label as the message, with the whole reply attached. */
+  sendReply: (reply: QuickReply) => void;
 }
 
 const RECONNECT_BASE_DELAY_MS = 1000;
@@ -52,6 +56,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const [thinkingText, setThinkingText] = useState('');
   const [currentTool, setCurrentTool] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState<QuickReply[]>([]);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
 
   // Refs so the connection effects don't re-run when session/user/url change,
@@ -62,6 +67,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const getUrlRef = useRef(getConnectionUrl);
   const streamingRef = useRef('');
   const thinkingRef = useRef('');
+  // Held until the turn completes, so chips appear with the message they belong to.
+  const suggestionsRef = useRef<QuickReply[]>([]);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -90,6 +97,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
         },
       ]);
     }
+    setSuggestions(suggestionsRef.current);
+    suggestionsRef.current = [];
     streamingRef.current = '';
     thinkingRef.current = '';
     setStreamingText('');
@@ -121,6 +130,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
         streamingRef.current += event.data;
         setStreamingText(streamingRef.current);
       }
+
+      if (event.suggestions) suggestionsRef.current = event.suggestions;
     };
 
     const onComplete = () => finishTurn();
@@ -136,6 +147,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
           error: true,
         },
       ]);
+      suggestionsRef.current = [];
+      setSuggestions([]);
       streamingRef.current = '';
       thinkingRef.current = '';
       setStreamingText('');
@@ -211,7 +224,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
     };
   }, [connectWithBackoff]);
 
-  const sendMessage = useCallback((text: string) => {
+  const send = useCallback((text: string, reply?: QuickReply) => {
     const trimmed = text.trim();
     if (!trimmed || isLoading || connectionStatus !== 'connected') return;
 
@@ -220,13 +233,19 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
       { id: `${Date.now()}-user`, text: trimmed, sender: 'user', timestamp: new Date() },
     ]);
     setIsLoading(true);
+    suggestionsRef.current = [];
+    setSuggestions([]);
     streamingRef.current = '';
     thinkingRef.current = '';
     setStreamingText('');
     setThinkingText('');
 
-    clientRef.current!.sendQuery(trimmed, sessionIdRef.current, userIdRef.current);
+    clientRef.current!.sendQuery(trimmed, sessionIdRef.current, userIdRef.current, reply);
   }, [isLoading, connectionStatus]);
+
+  // Takes only the text, so an event or index passed along by a caller is never sent as a reply.
+  const sendMessage = useCallback((text: string) => send(text), [send]);
+  const sendReply = useCallback((reply: QuickReply) => send(reply.label, reply), [send]);
 
   return {
     messages,
@@ -235,6 +254,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
     currentTool,
     isLoading,
     connectionStatus,
+    suggestions,
     sendMessage,
+    sendReply,
   };
 }

@@ -1,4 +1,4 @@
-import type { AgentStreamEventBody, SendMessage } from './protocol.js';
+import type { AgentStreamEventBody, QuickReply, SendMessage } from './protocol.js';
 
 // Normalizes Strands-TS agent stream events into our wire protocol and
 // drives a single conversation turn.
@@ -72,6 +72,8 @@ export interface StreamTurnOptions {
   sessionId: string;
   /** Callback that pushes each wire-protocol message to the client. */
   send: SendMessage;
+  /** Quick replies to offer once the response has streamed. None are sent when empty or omitted. */
+  suggestions?: readonly QuickReply[];
 }
 
 /**
@@ -82,6 +84,7 @@ export interface StreamTurnOptions {
  *   { type: "stream_event", event: { init_event_loop: true } }
  *   { type: "stream_event", event: { data } }              (repeated)
  *   { type: "stream_event", event: { current_tool_use } }  (as tools run)
+ *   { type: "stream_event", event: { suggestions } }       (only when there are some)
  *   { type: "stream_event", event: { complete: true } }
  *   { type: "complete", session_id }
  *
@@ -90,7 +93,7 @@ export interface StreamTurnOptions {
  */
 export async function streamTurn(
   stream: StrandsStream,
-  { sessionId, send }: StreamTurnOptions,
+  { sessionId, send, suggestions = [] }: StreamTurnOptions,
 ): Promise<string> {
   await send({ type: 'stream_event', event: { init_event_loop: true } });
 
@@ -102,6 +105,9 @@ export async function streamTurn(
     }
   }
 
+  if (suggestions.length > 0) {
+    await send({ type: 'stream_event', event: { suggestions: [...suggestions] } });
+  }
   await send({ type: 'stream_event', event: { complete: true } });
   await send({ type: 'complete', session_id: sessionId });
 

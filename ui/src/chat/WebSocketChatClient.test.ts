@@ -93,6 +93,22 @@ describe('WebSocketChatClient', () => {
     });
   });
 
+  it('attaches the tapped quick reply to the query frame', async () => {
+    const client = new WebSocketChatClient({ getConnectionUrl: async () => 'wss://example/ws' });
+    const connecting = client.connect();
+    await Promise.resolve();
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    await connecting;
+
+    client.sendQuery('Full sun', 'sess-9', undefined, { label: 'Full sun', value: '8' });
+    expect(JSON.parse(socket.sent[0]!)).toEqual({
+      request: 'Full sun',
+      session_id: 'sess-9',
+      reply: { label: 'Full sun', value: '8' },
+    });
+  });
+
   it('dispatches server messages to type-specific listeners', async () => {
     const client = new WebSocketChatClient({
       getConnectionUrl: async () => 'wss://example/ws',
