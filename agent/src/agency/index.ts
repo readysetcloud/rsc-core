@@ -12,6 +12,8 @@
 //   triggers        events → "Run Agent Task" requests, through atomic gates
 //                   (cooldowns, once-per keys) with human-like delays
 //   agenda          typed goals reconciled from observations, bounded, idempotent
+//   plan            guided plans: milestones and objectives, met by observation
+//   plan-intent     opt-in: the questions that work out which plan a user is on
 //   commitments     typed promises with an explicit lifecycle and reconsideration
 //   check-in        the scheduled heartbeat that makes an agent act unprompted
 //   state-store     a revision-checked DynamoDB document per agent for the above
@@ -49,6 +51,40 @@ export {
   type AgendaNeed,
   type AgendaObservation,
 } from './agenda.js';
+
+export {
+  definePlan,
+  reconcilePlan,
+  nextStep,
+  planLines,
+  emptyPlanProgress,
+  planSchema,
+  OBJECTIVE_STATUSES,
+  RESERVED_PLAN_IDS,
+  type MilestoneProgress,
+  type ObjectiveProgress,
+  type ObjectiveStatus,
+  type Plan,
+  type PlanInput,
+  type PlanMilestone,
+  type PlanObjective,
+  type PlanObservation,
+  type PlanPersona,
+  type PlanProgress,
+  type PlanStep,
+  type QuickReply,
+} from './plan.js';
+
+export {
+  classifyQuestions,
+  resolveIntent,
+  DEFAULT_MIN_CONFIDENCE,
+  type ChoiceQuestion,
+  type DecisionAnswer,
+  type PlanCandidate,
+  type PlanIntent,
+  type ResolveIntentOptions,
+} from './plan-intent.js';
 
 export {
   openCommitment,

@@ -38,7 +38,7 @@ Strands SDK and `zod`.
 | `DynamoSnapshotStorage` | Implements Strands' `SnapshotStorage` port against the single table. |
 | `DEFAULT_MODEL_ID`, `DEFAULT_REGION`, `DEFAULT_SYSTEM_PROMPT`, `DEFAULT_MAX_TOKENS`, `DEFAULT_TEMPERATURE` | Config constants (env-overridable). |
 | wire types — `ServerMessage`, `ClientMessage`, `AgentStreamEventBody`, `SendMessage` | The streaming contract shared with the UI client. |
-| `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
+| `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `definePlan` / `reconcilePlan` / `nextStep`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Also [guided plans](#guided-plans). Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
 
 Cross-session memory is **not** built into `createAssistant`. Pass a Strands
 `memoryManager` — the host owns the backend. In rsc-core the AgentCore Runtime
@@ -57,7 +57,7 @@ Importing the package root would transitively load Strands and its optional
 integrations.
 
 `@readysetcloud/agent/agency` is likewise Strands-free: the trigger router,
-agendas, commitments, check-ins, and the agent state store (see
+agendas, guided plans, commitments, check-ins, and the agent state store (see
 [Agency](#persistent-agents--a-build-tool-readysetcloudagentagency)).
 
 ## Agent types
@@ -607,6 +607,100 @@ always *before* it says anything about it. A check-in runs
 `dueCommitments(book, now, materialChange)` and re-dispatches a lost look
 (`resume`) or a decline whose facts changed (`reconsider`) with a `redispatch`
 event, at most once.
+
+### Guided plans
+
+A plan walks a user through a journey: **milestones** (states, such as "a bed is
+in the ground") that hold **objectives** (the actions that get there). It follows
+the agenda's rule: progress changes only on what the host *observes* or the user
+*confirms*, never on what a model says. Code picks the next step and the model
+words it. Plans are opt-in and work in any chat or task; they do not need a
+persistent agent.
+
+```ts
+import {
+  definePlan, emptyPlanProgress, reconcilePlan, nextStep, planLines,
+  readAgentState, updateAgentState, type PlanObservation, type PlanProgress,
+} from '@readysetcloud/agent/agency';
+
+const firstGarden = definePlan({
+  id: 'first-garden',
+  title: 'Plan my first garden',
+  milestones: [
+    {
+      id: 'spot', title: 'Spot chosen', check: 'The user has picked where the garden goes',
+      objectives: [{
+        id: 'sunlight', prompt: 'Ask how much sun the spot gets.', captures: ['hours'],
+        quickReplies: [{ label: 'Full sun', value: '8' }, { label: 'Not sure', action: 'not_sure' }],
+      }],
+    },
+    {
+      id: 'bed', title: 'Bed in the ground', check: 'The user has a bed with soil in it',
+      dependsOn: ['spot'],
+      derivedFrom: 'beds',                 // a hint for your code: existing data that answers this
+      objectives: [{ id: 'bed-type', prompt: 'Help them choose raised or in-ground.', captures: ['type'] }],
+    },
+  ],
+});
+
+const key = { agentId: `guide-${userId}`, name: 'plan', scope: firstGarden.id };
+
+/** Record what was verified. Replays and stale reads write nothing. */
+const observe = (observations: PlanObservation[]) =>
+  updateAgentState<PlanProgress>({
+    ...key,
+    update: (current) => reconcilePlan(firstGarden, current ?? emptyPlanProgress(firstGarden), observations),
+  });
+
+// An authoritative read. Beds that already exist meet the milestone without a question.
+const at = new Date().toISOString();           // when the read starts, not when it returns
+const beds = await listBeds(userId);
+await observe([{ kind: 'milestone', id: 'bed', at, met: beds.length > 0 }]);
+
+// The user tapped "Full sun": a confirmed fact, so the objective is done.
+const { value: progress } = await observe([
+  { kind: 'objective', id: 'sunlight', at: tappedAt, status: 'done', captured: { hours: '8' } },
+]);
+
+const step = nextStep(firstGarden, progress);  // null once every milestone is met
+const context = ['Where the user is in their plan:', ...planLines(firstGarden, progress)];
+// step.objective.prompt steers the reply; step.quickReplies become its chips.
+```
+
+- **Milestones are met by observation only.** When every objective is settled but
+  nothing has reported the milestone met, `nextStep` returns it with
+  `objective: null`: go and check it. If your rule is "met when its objectives are
+  done", report that as an observation yourself.
+- **Objectives** are `open`, `done`, `skipped` or `n/a`. All but `open` are passed
+  over; observe a skipped one as `open` to return to it.
+- **Staleness is per item.** An observation older than the last one of the same
+  milestone or objective is ignored. A newer one wins, even if it un-meets a
+  milestone.
+- **Plans can change under a user.** Observations and progress for ids the plan no
+  longer has are ignored.
+
+**Working out which plan (opt-in).** Skip this when you already know the plan.
+Otherwise give plans a `description`, and optionally `personas`
+(`{ id, description }`), and they become the options of a fast typed decision.
+Neither function makes a call: the questions use the `/v1/systemone` shape, for
+whichever decision model you use.
+
+```ts
+const questions = classifyQuestions(plans, progress);   // {} when there is nothing to decide
+const { answers } = await decide({ state: message, questions });   // your decision client
+const intent = resolveIntent(answers, { plans, progress, minConfidence: 0.6 });
+
+switch (intent.type) {
+  case 'plan': break;   // intent.planId, intent.personaId; confirm with the user first if intent.switched
+  case 'ask': break;    // not sure: offer intent.candidates ({ planId, label }) as chips
+  case 'none': break;   // no plan fits: carry on as a normal chat
+}
+```
+
+With a plan in progress only a `switch` question is asked, and a missing answer
+keeps the user where they are. Backends compute confidence differently, so tune
+`minConfidence` (default 0.5) to yours. Keep a matched persona with
+`emptyPlanProgress(plan, personaId)`.
 
 ### Boundaries and guarantees
 
