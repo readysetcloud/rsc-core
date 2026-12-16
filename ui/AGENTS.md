@@ -341,9 +341,11 @@ loads that config by `sessionId`, so behavior changes need no redeploy.
 - **Quick replies** need no setup in `Chat`: when the agent sends suggestions they
   appear as buttons under its latest message once the turn completes, and clear
   when the user sends anything. Free text always still works. Tapping one sends
-  its `label` as the message, with the whole reply attached as `reply`. On your
+  its `label` as the message, with the whole reply attached as `reply`. They are
+  only ever offered in the session, and to the user, they were sent to. On your
   own UI, render `suggestions` under the last agent message and call
-  `sendReply(reply)`.
+  `sendReply(reply)`; a turn with quick replies alone is a message with empty
+  `text`.
 - Components use the token classes (`card`, `btn-primary`, `btn-ghost`, `input`,
   `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary-600`,
   `bg-error-100`) — no restyling needed, theme follows the host.

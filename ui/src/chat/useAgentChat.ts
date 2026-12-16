@@ -10,6 +10,7 @@ import type { ConnectionStatus, QuickReply, ServerMessage } from './protocol';
 
 export interface ChatMessage {
   id: string;
+  /** Empty for an agent turn that only offered quick replies. */
   text: string;
   thinking?: string;
   sender: 'user' | 'agent';
@@ -38,12 +39,23 @@ export interface UseAgentChat {
   currentTool: string | null;
   isLoading: boolean;
   connectionStatus: ConnectionStatus;
-  /** Quick replies to the latest agent message. Empty while a turn runs, and once the user sends anything. */
+  /**
+   * Quick replies to the latest agent message. Empty while a turn runs, once the user sends anything,
+   * and whenever the current session or user is not the one they were offered to.
+   */
   suggestions: QuickReply[];
   sendMessage: (text: string) => void;
   /** Sends a tapped quick reply: its label as the message, with the whole reply attached. */
   sendReply: (reply: QuickReply) => void;
 }
+
+/** Who a turn belongs to: its quick replies must never be sent as anyone else, or in another session. */
+interface TurnOwner {
+  sessionId: string;
+  userId: string | undefined;
+}
+
+const NO_SUGGESTIONS: QuickReply[] = [];
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -56,7 +68,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const [thinkingText, setThinkingText] = useState('');
   const [currentTool, setCurrentTool] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<QuickReply[]>([]);
+  const [offer, setOffer] = useState<{ replies: QuickReply[]; owner: TurnOwner } | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
 
   // Refs so the connection effects don't re-run when session/user/url change,
@@ -68,7 +80,9 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const streamingRef = useRef('');
   const thinkingRef = useRef('');
   // Held until the turn completes, so chips appear with the message they belong to.
-  const suggestionsRef = useRef<QuickReply[]>([]);
+  const suggestionsRef = useRef<QuickReply[]>(NO_SUGGESTIONS);
+  // Frames do not name their session, so remember whose turn is being streamed.
+  const turnOwnerRef = useRef<TurnOwner>({ sessionId, userId });
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -85,7 +99,9 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const finishTurn = useCallback(() => {
     const text = streamingRef.current;
     const thinking = thinkingRef.current;
-    if (text || thinking) {
+    const replies = suggestionsRef.current;
+    // A turn with only quick replies still gets a message, so they have one of their own to sit under.
+    if (text || thinking || replies.length > 0) {
       setMessages((prev) => [
         ...prev,
         {
@@ -97,8 +113,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
         },
       ]);
     }
-    setSuggestions(suggestionsRef.current);
-    suggestionsRef.current = [];
+    setOffer(replies.length > 0 ? { replies, owner: turnOwnerRef.current } : null);
+    suggestionsRef.current = NO_SUGGESTIONS;
     streamingRef.current = '';
     thinkingRef.current = '';
     setStreamingText('');
@@ -147,8 +163,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
           error: true,
         },
       ]);
-      suggestionsRef.current = [];
-      setSuggestions([]);
+      suggestionsRef.current = NO_SUGGESTIONS;
+      setOffer(null);
       streamingRef.current = '';
       thinkingRef.current = '';
       setStreamingText('');
@@ -177,6 +193,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
     try {
       setConnectionStatus('connecting');
       client.close(); // preserve listeners across reconnects
+      suggestionsRef.current = NO_SUGGESTIONS; // a turn cut off with the old socket will not complete
+      turnOwnerRef.current = { sessionId: sessionIdRef.current, userId: userIdRef.current };
       await client.connect(sessionIdRef.current);
       setConnectionStatus('connected');
       reconnectAttemptRef.current = 0;
@@ -233,8 +251,9 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
       { id: `${Date.now()}-user`, text: trimmed, sender: 'user', timestamp: new Date() },
     ]);
     setIsLoading(true);
-    suggestionsRef.current = [];
-    setSuggestions([]);
+    suggestionsRef.current = NO_SUGGESTIONS;
+    setOffer(null);
+    turnOwnerRef.current = { sessionId: sessionIdRef.current, userId: userIdRef.current };
     streamingRef.current = '';
     thinkingRef.current = '';
     setStreamingText('');
@@ -246,6 +265,12 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   // Takes only the text, so an event or index passed along by a caller is never sent as a reply.
   const sendMessage = useCallback((text: string) => send(text), [send]);
   const sendReply = useCallback((reply: QuickReply) => send(reply.label, reply), [send]);
+
+  // Checked while rendering, not cleared in an effect, so another session's chips are never on screen.
+  const suggestions =
+    offer !== null && offer.owner.sessionId === sessionId && offer.owner.userId === userId
+      ? offer.replies
+      : NO_SUGGESTIONS;
 
   return {
     messages,

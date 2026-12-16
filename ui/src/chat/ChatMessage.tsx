@@ -28,35 +28,41 @@ export interface ChatMessageProps {
 
 export function ChatMessage({ message, suggestions = [], onReply, replyDisabled = false }: ChatMessageProps) {
   const isUser = message.sender === 'user';
+  // An agent turn can be quick replies alone; an empty bubble above them would only be noise.
+  const hasBubble = Boolean(message.text || message.thinking);
+  const hasReplies = onReply !== undefined && suggestions.length > 0;
+  if (!hasBubble && !hasReplies) return null;
 
   return (
     <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-      <div
-        className={[
-          'max-w-[80%] rounded-lg px-4 py-2',
-          isUser
-            ? 'bg-primary-600 text-white'
-            : message.error
-              ? 'bg-error-100 text-error-700'
-              : 'card text-foreground',
-        ].join(' ')}
-      >
-        {message.thinking && (
-          <details className="mb-2 text-sm text-muted-foreground">
-            <summary className="cursor-pointer select-none">Thinking</summary>
-            <div className="prose prose-sm mt-1 max-w-none">
-              <Markdown>{message.thinking}</Markdown>
-            </div>
-          </details>
-        )}
-        <div className="prose prose-sm max-w-none">
-          <Markdown>{message.text}</Markdown>
+      {hasBubble && (
+        <div
+          className={[
+            'max-w-[80%] rounded-lg px-4 py-2',
+            isUser
+              ? 'bg-primary-600 text-white'
+              : message.error
+                ? 'bg-error-100 text-error-700'
+                : 'card text-foreground',
+          ].join(' ')}
+        >
+          {message.thinking && (
+            <details className="mb-2 text-sm text-muted-foreground">
+              <summary className="cursor-pointer select-none">Thinking</summary>
+              <div className="prose prose-sm mt-1 max-w-none">
+                <Markdown>{message.thinking}</Markdown>
+              </div>
+            </details>
+          )}
+          <div className="prose prose-sm max-w-none">
+            <Markdown>{message.text}</Markdown>
+          </div>
+          <div className="mt-1 text-right text-xs text-muted-foreground">
+            {message.timestamp.toLocaleTimeString()}
+          </div>
         </div>
-        <div className="mt-1 text-right text-xs text-muted-foreground">
-          {message.timestamp.toLocaleTimeString()}
-        </div>
-      </div>
-      {onReply && suggestions.length > 0 && (
+      )}
+      {hasReplies && (
         <div role="group" aria-label="Suggested replies" className="mt-2 flex max-w-[80%] flex-wrap gap-2">
           {suggestions.map((reply, index) => (
             <button

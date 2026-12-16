@@ -34,8 +34,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open() {
-  render(<Chat sessionId="s-1" getConnectionUrl={async () => 'wss://example/ws'} />);
+const getConnectionUrl = async () => 'wss://example/ws';
+let rerender: (props: { sessionId: string; userId?: string }) => void;
+
+async function open(userId?: string) {
+  const view = render(<Chat sessionId="s-1" userId={userId} getConnectionUrl={getConnectionUrl} />);
+  rerender = (props) => view.rerender(<Chat {...props} getConnectionUrl={getConnectionUrl} />);
   await act(async () => {}); // let getConnectionUrl resolve
   const socket = FakeWebSocket.latest;
   await act(async () => {
@@ -112,6 +116,76 @@ describe('Chat quick replies', () => {
     expect(group()).toBeNull();
     type('again');
     receive(socket, text('Two'), done);
+    expect(group()).toBeNull();
+  });
+
+  it('shows the chips of a turn that had no text, without an empty bubble', async () => {
+    const socket = await open();
+    receive(socket, text('An earlier answer'), done);
+    type('what can I do?');
+    receive(socket, suggest(chips), done);
+
+    expect(within(group()!).getAllByRole('button')).toHaveLength(2);
+    // Under a message of their own, after the user's, not attached to the earlier answer.
+    expect(screen.getByText('what can I do?').compareDocumentPosition(group()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(group()!.parentElement!.children).toHaveLength(1);
+
+    fireEvent.click(chip('Full sun'));
+    expect(JSON.parse(socket.sent[1]!)).toMatchObject({ request: 'Full sun', reply: chips[0] });
+  });
+
+  it('shows an unsolicited chip-only turn under its own message, not an older one', async () => {
+    const socket = await open();
+    receive(socket, text('An earlier answer'), done, suggest(chips), done);
+    expect(group()!.parentElement!.textContent).toBe('Full sunNot sure');
+  });
+
+  it('never offers one session’s chips in another', async () => {
+    const socket = await open();
+    receive(socket, text('One'), suggest(chips), done);
+    rerender({ sessionId: 's-2' });
+    expect(group()).toBeNull();
+
+    type('hello from two');
+    expect(JSON.parse(socket.sent[0]!)).toEqual({ request: 'hello from two', session_id: 's-2' });
+    receive(socket, text('Two'), suggest([{ label: 'Raised bed' }]), done);
+    expect(group()!.textContent).toBe('Raised bed');
+  });
+
+  it('never offers one user’s chips to another', async () => {
+    const socket = await open('ann');
+    receive(socket, text('One'), suggest(chips), done);
+    rerender({ sessionId: 's-1', userId: 'ben' });
+    expect(group()).toBeNull();
+  });
+
+  it.each([
+    ['before its chips arrive', [] as ServerMessage[], [suggest(chips), done]],
+    ['after its chips arrive', [suggest(chips)], [done]],
+  ])('drops the chips of a turn still running when the session changes %s', async (_when, before, after) => {
+    const socket = await open();
+    type('hello');
+    receive(socket, text('One'), ...before);
+    rerender({ sessionId: 's-2' });
+    receive(socket, ...after);
+    expect(group()).toBeNull();
+  });
+
+  it('ignores frames from a connection that has been replaced', async () => {
+    const old = await open();
+    receive(old, text('One'), done);
+    act(() => old.close(1006));
+    vi.useFakeTimers();
+    try {
+      window.dispatchEvent(new Event('online'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(FakeWebSocket.latest).not.toBe(old);
+    receive(old, suggest(chips), done);
     expect(group()).toBeNull();
   });
 

@@ -54,6 +54,8 @@ export class WebSocketChatClient {
       };
 
       ws.onmessage = (event) => {
+        // A closing socket can still deliver; only the current connection speaks for this client.
+        if (this.ws !== ws) return;
         let data: ServerMessage;
         try {
           data = JSON.parse(event.data as string);
