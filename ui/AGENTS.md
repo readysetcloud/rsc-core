@@ -348,9 +348,10 @@ loads that config by `sessionId`, so behavior changes need no redeploy.
   before, is ignored. A turn with quick replies alone is a message with empty
   `text`.
 - **Changing `userId` reconnects**, since the server takes identity from the
-  connection. Any turn in progress is dropped, and `getConnectionUrl` must return
-  the new user's credentials. The transcript is kept; give `Chat` a `key` of the
-  user id to start a new one.
+  connection. The transcript, any unsent draft in `Chat`, and any turn in progress
+  are cleared, so one user never sees another's conversation. `getConnectionUrl`
+  must return the new user's credentials. Changing only `sessionId` keeps the
+  transcript and connection.
 - Components use the token classes (`card`, `btn-primary`, `btn-ghost`, `input`,
   `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary-600`,
   `bg-error-100`) — no restyling needed, theme follows the host.

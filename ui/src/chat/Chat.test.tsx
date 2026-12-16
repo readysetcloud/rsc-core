@@ -159,6 +159,17 @@ describe('Chat quick replies', () => {
     expect(group()).toBeNull();
   });
 
+  it('clears the transcript and an unsent draft when the user changes', async () => {
+    const socket = await open('ann');
+    receive(socket, text('Hello Ann'), done);
+    const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'my address is' } });
+
+    rerender({ sessionId: 's-1', userId: 'ben' });
+    expect(screen.queryByText('Hello Ann')).toBeNull();
+    expect(box().value).toBe('');
+  });
+
   it.each([
     ['before its chips arrive', [] as ServerMessage[], [suggest(chips), done]],
     ['after its chips arrive', [suggest(chips)], [done]],

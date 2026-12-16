@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLayoutEffect } from 'react';
 import { useAgentChat } from './useAgentChat';
 import type { QuickReply, ServerMessage } from './protocol';
 
@@ -133,7 +134,7 @@ describe('useAgentChat user changes', () => {
     const annsSend = result.current.sendMessage;
 
     rerender({ sessionId: 's', userId: 'ben' });
-    expect(result.current).toMatchObject({ connectionStatus: 'connecting', isLoading: false, streamingText: '' });
+    expect(result.current).toMatchObject({ connectionStatus: 'connecting', isLoading: false, streamingText: '', messages: [] });
     act(() => result.current.sendMessage('too early'));
     act(() => annsSend('too early'));
     receive(ann, text('wer for ann'), suggest([yes]), done);
@@ -147,13 +148,40 @@ describe('useAgentChat user changes', () => {
 
     receive(ann, text('still ann'), suggest([yes]), done);
     expect(result.current.suggestions).toEqual([]);
-    expect(result.current.messages.map((m) => m.text)).toEqual(['from ann']);
+    expect(result.current.messages).toEqual([]);
 
     act(() => result.current.sendMessage('from ben'));
     expect(sentBy(ann).map((m) => m.request)).toEqual(['from ann']);
     expect(sentBy(ben)).toEqual([{ request: 'from ben', session_id: 's', user_id: 'ben' }]);
     receive(ben, text('Hi Ben'), suggest([yes]), done);
     expect(result.current.suggestions).toEqual([yes]);
+    expect(result.current.messages.map((m) => m.text)).toEqual(['from ben', 'Hi Ben']);
+  });
+
+  it('never puts the old conversation on screen for the new user, not even for one frame', async () => {
+    const onScreen: { userId: string; shown: string }[] = [];
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string }) => {
+        const chat = useAgentChat({ sessionId: 's', userId, getConnectionUrl: async () => `wss://example/${userId}` });
+        // Runs for every render that reaches the screen.
+        useLayoutEffect(() => {
+          onScreen.push({ userId, shown: chat.messages.map((m) => m.text).join() + chat.streamingText + chat.thinkingText });
+        });
+        return chat;
+      },
+      { initialProps: { userId: 'ann' } },
+    );
+    await flush();
+    await openSocket(latest());
+    act(() => result.current.sendMessage('private'));
+    receive(latest(), text('secret'));
+    expect(onScreen[onScreen.length - 1]).toEqual({ userId: 'ann', shown: 'privatesecret' });
+
+    rerender({ userId: 'ben' });
+    await flush();
+    const forBen = onScreen.filter((r) => r.userId === 'ben');
+    expect(forBen.length).toBeGreaterThan(0);
+    expect(forBen.every((r) => r.shown === '')).toBe(true);
   });
 
   it('never opens a socket with credentials the new user has replaced', async () => {
@@ -192,11 +220,13 @@ describe('useAgentChat user changes', () => {
     expect(result.current).toMatchObject({ connectionStatus: 'connected', messages: [] });
   });
 
-  it('keeps the connection when only the session changes', async () => {
+  it('keeps the connection and transcript when only the session changes', async () => {
     const { result, rerender } = await setup({ sessionId: 'a', userId: 'ann' });
+    receive(latest(), text('Hello Ann'), done);
     rerender({ sessionId: 'b', userId: 'ann' });
     await flush();
     expect(FakeWebSocket.all).toHaveLength(1);
+    expect(result.current.messages.map((m) => m.text)).toEqual(['Hello Ann']);
     act(() => result.current.sendMessage('hi'));
     expect(sentBy(latest())).toEqual([{ request: 'hi', session_id: 'b', user_id: 'ann' }]);
   });

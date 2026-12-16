@@ -36,6 +36,12 @@ export function Chat({ title = 'Assistant', initialQuery, ...options }: ChatProp
   } = useAgentChat(options);
 
   const [inputText, setInputText] = useState('');
+  // An unsent draft is as private as the transcript the hook clears.
+  const [draftBy, setDraftBy] = useState(options.userId);
+  if (draftBy !== options.userId) {
+    setDraftBy(options.userId);
+    setInputText('');
+  }
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const initialSentRef = useRef(false);
 

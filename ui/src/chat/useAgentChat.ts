@@ -23,8 +23,8 @@ export interface UseAgentChatOptions {
   sessionId: string;
   /**
    * Verified user id; forwarded to the agent for memory scoping. The connection is authenticated as
-   * one user, so changing this drops any turn in progress and reconnects through `getConnectionUrl`,
-   * which must by then return the new user's credentials.
+   * one user, so changing this clears the conversation, drops any turn in progress, and reconnects
+   * through `getConnectionUrl`, which must by then return the new user's credentials.
    */
   userId?: string;
   /**
@@ -85,6 +85,17 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChat {
   const [isLoading, setIsLoading] = useState(false);
   const [offer, setOfferState] = useState<Offer | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+
+  // One user's conversation is never shown to another. Cleared while rendering rather than in an
+  // effect, which would run only after the new user had been shown it.
+  const [shownTo, setShownTo] = useState(userId);
+  if (shownTo !== userId) {
+    setShownTo(userId);
+    setMessages([]);
+    setStreamingText('');
+    setThinkingText('');
+    setCurrentTool(null);
+  }
 
   // Refs so the connection effects don't re-run when session/user/url change,
   // and so streaming accumulation survives rapid re-renders.
