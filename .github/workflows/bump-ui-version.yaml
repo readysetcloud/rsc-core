@@ -54,5 +54,17 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git commit -am "Bump @readysetcloud/ui to $NEW_VERSION"
-          git push
+
+          # A PR that changes both agent/ and ui/ runs both bump workflows at
+          # once, and whichever pushes second is rejected. Each only touches its
+          # own package's files, so replay this commit on top and try again.
+          for attempt in 1 2 3 4 5; do
+            if git push; then break; fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Could not push the version bump after $attempt attempts"
+              exit 1
+            fi
+            sleep "$attempt"
+            git pull --rebase
+          done
           echo "Bumped @readysetcloud/ui $BASE_VERSION -> $NEW_VERSION"
