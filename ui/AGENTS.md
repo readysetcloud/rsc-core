@@ -344,8 +344,13 @@ loads that config by `sessionId`, so behavior changes need no redeploy.
   its `label` as the message, with the whole reply attached as `reply`. They are
   only ever offered in the session, and to the user, they were sent to. On your
   own UI, render `suggestions` under the last agent message and call
-  `sendReply(reply)`; a turn with quick replies alone is a message with empty
+  `sendReply(reply)` with one of those items itself; a copy, or one kept from
+  before, is ignored. A turn with quick replies alone is a message with empty
   `text`.
+- **Changing `userId` reconnects**, since the server takes identity from the
+  connection. Any turn in progress is dropped, and `getConnectionUrl` must return
+  the new user's credentials. The transcript is kept; give `Chat` a `key` of the
+  user id to start a new one.
 - Components use the token classes (`card`, `btn-primary`, `btn-ghost`, `input`,
   `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary-600`,
   `bg-error-100`) — no restyling needed, theme follows the host.

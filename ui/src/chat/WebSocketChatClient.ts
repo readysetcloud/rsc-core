@@ -30,14 +30,19 @@ export class WebSocketChatClient {
   private readonly getConnectionUrl: (sessionId?: string) => Promise<ChatConnectionTarget>;
   private readonly listeners = new Map<EventType, Set<ServerMessageListener>>();
   private connected = false;
+  /** Bumped by every connect and close, so an attempt they overtook can tell. */
+  private attempt = 0;
 
   constructor(options: WebSocketChatClientOptions) {
     this.getConnectionUrl = options.getConnectionUrl;
   }
 
-  /** Opens a connection. Resolves once the socket is open. */
+  /** Opens a connection. Resolves once the socket is open; rejects if closed or superseded before then. */
   async connect(sessionId?: string): Promise<void> {
+    const attempt = ++this.attempt;
     const target = await this.getConnectionUrl(sessionId);
+    // The URL may carry credentials that have since been replaced: never open a socket with them.
+    if (attempt !== this.attempt) throw new Error('Connection superseded');
     const { url, protocols } =
       typeof target === 'string' ? { url: target, protocols: undefined } : target;
 
@@ -66,11 +71,20 @@ export class WebSocketChatClient {
       };
 
       ws.onerror = () => {
+        if (this.ws !== ws) {
+          reject(new Error('Connection superseded'));
+          return;
+        }
         this.emit('error', { type: 'error', error: 'WebSocket connection error' });
         if (!this.connected) reject(new Error('WebSocket connection failed'));
       };
 
       ws.onclose = (event) => {
+        // The close of a socket already replaced says nothing about the one that replaced it.
+        if (this.ws !== null && this.ws !== ws) {
+          reject(new Error('Connection superseded'));
+          return;
+        }
         this.connected = false;
         if (event.code === 4401 || event.code === 1008) {
           this.emit('error', {
@@ -80,6 +94,7 @@ export class WebSocketChatClient {
           reject(new Error('Authentication failed'));
           return;
         }
+        reject(new Error('WebSocket closed')); // no effect once open
         this.emit('close', { type: 'complete' });
       };
     });
@@ -110,6 +125,7 @@ export class WebSocketChatClient {
 
   /** Closes the socket but keeps listeners (used for reconnects). */
   close(): void {
+    this.attempt++;
     if (this.ws) {
       this.ws.close(1000, 'Client disconnect');
       this.ws = null;
