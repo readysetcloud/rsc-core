@@ -78,6 +78,8 @@ export {
 export {
   classifyQuestions,
   resolveIntent,
+  personaQuestions,
+  resolvePersona,
   DEFAULT_MIN_CONFIDENCE,
   type ChoiceQuestion,
   type DecisionAnswer,

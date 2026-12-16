@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { definePlan, emptyPlanProgress, reconcilePlan } from './plan.js';
-import { classifyQuestions, resolveIntent } from './plan-intent.js';
+import { classifyQuestions, personaQuestions, resolveIntent, resolvePersona } from './plan-intent.js';
 
 const milestones = [{ id: 'm', check: 'It is done' }];
 const first = definePlan({
@@ -44,6 +44,40 @@ describe('classifyQuestions', () => {
   it('asks nothing when there is nothing to decide', () => {
     expect(classifyQuestions([quiet], null)).toEqual({});
     expect(classifyQuestions([first], onFirst)).toEqual({});
+  });
+});
+
+describe('plans sharing an id', () => {
+  it('are rejected when classifying and when resolving', () => {
+    const clash = [first, definePlan({ id: 'first-garden', description: 'Something else', milestones })];
+    expect(() => classifyQuestions(clash, null)).toThrow(/share the id "first-garden"/);
+    expect(() => resolveIntent({}, { plans: clash, progress: null })).toThrow(/share the id "first-garden"/);
+  });
+});
+
+describe('persona after a switch', () => {
+  it('is asked of the new plan alone, once the switch is confirmed', () => {
+    const progress = emptyPlanProgress(okra);
+    expect(Object.keys(classifyQuestions(plans, progress))).toEqual(['switch']);
+    expect(resolveIntent({ switch: { choice: 'first-garden', confidence: 0.9 } }, { plans, progress })).toEqual({
+      type: 'plan', planId: 'first-garden', personaId: null, switched: true,
+    });
+
+    const questions = personaQuestions(first);
+    expect(Object.keys(questions)).toEqual(['persona.first-garden']);
+    expect(questions).toEqual({ 'persona.first-garden': classifyQuestions(plans, null)['persona.first-garden'] });
+    const personaId = resolvePersona(first, { 'persona.first-garden': { choice: 'balcony', confidence: 0.9 } });
+    // Kept on later turns.
+    expect(resolveIntent({ switch: { choice: 'stay', confidence: 0.9 } }, { plans, progress: emptyPlanProgress(first, personaId) }))
+      .toMatchObject({ planId: 'first-garden', personaId: 'balcony' });
+  });
+
+  it('is null when unsure, and not asked of a plan without personas', () => {
+    const unsure = { 'persona.first-garden': { choice: 'balcony', confidence: 0.4 } };
+    expect(resolvePersona(first, unsure)).toBeNull();
+    expect(resolvePersona(first, unsure, 0.3)).toBe('balcony');
+    expect(resolvePersona(first, {})).toBeNull();
+    expect(personaQuestions(okra)).toEqual({});
   });
 });
 

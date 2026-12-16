@@ -677,7 +677,8 @@ const context = ['Where the user is in their plan:', ...planLines(firstGarden, p
   milestone or objective is ignored. A newer one wins, even if it un-meets a
   milestone.
 - **Plans can change under a user.** Observations and progress for ids the plan no
-  longer has are ignored.
+  longer has are ignored, and a captured value its objective no longer declares is
+  left out of `planLines` and removed at the next `reconcilePlan`.
 
 **Working out which plan (opt-in).** Skip this when you already know the plan.
 Otherwise give plans a `description`, and optionally `personas`
@@ -699,8 +700,22 @@ switch (intent.type) {
 
 With a plan in progress only a `switch` question is asked, and a missing answer
 keeps the user where they are. Backends compute confidence differently, so tune
-`minConfidence` (default 0.5) to yours. Keep a matched persona with
-`emptyPlanProgress(plan, personaId)`.
+`minConfidence` (default 0.5) to yours. Plan ids must be unique across `plans`;
+both functions throw when they are not.
+
+**Personas.** When no plan is in progress, personas are asked along with the plan,
+so `intent.personaId` is ready to use. A switch takes two stages: the `switch`
+question does not cover personas, so `personaId` is null. Once the user confirms,
+ask for the new plan's persona alone. The same call works when you picked the plan
+yourself.
+
+```ts
+const questions = personaQuestions(newPlan);            // {} when the plan has no personas
+const answers = Object.keys(questions).length > 0
+  ? (await decide({ state: message, questions })).answers : {};
+const personaId = resolvePersona(newPlan, answers, 0.6);   // null when unsure
+const progress = emptyPlanProgress(newPlan, personaId);    // persist it; later turns keep the persona
+```
 
 ### Boundaries and guarantees
 

@@ -173,19 +173,24 @@ function entry<T>(record: Record<string, T> | undefined, key: string): T | undef
   return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
+/** Only the values the objective still declares: a revised plan may have dropped one, and it must not linger. */
+function declared(objective: PlanObjective, captured: Record<string, unknown> | undefined): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  for (const name of objective.captures) {
+    const value = entry(captured, name);
+    if (value !== undefined) kept[name] = value;
+  }
+  return kept;
+}
+
 function applyObjective(
   objective: PlanObjective,
   previous: ObjectiveProgress | undefined,
   seen: Extract<PlanObservation, { kind: 'objective' }>,
 ): ObjectiveProgress {
-  const captured = { ...previous?.captured };
-  for (const name of objective.captures) {
-    const value = entry(seen.captured, name);
-    if (value !== undefined) captured[name] = value;
-  }
   return {
     status: seen.status,
-    captured,
+    captured: { ...previous?.captured, ...declared(objective, seen.captured) },
     since: previous?.status === seen.status ? previous.since : seen.at,
     observedAt: seen.at,
   };
@@ -197,7 +202,7 @@ function applyObjective(
  * than what is already known about that milestone or objective is ignored; a newer one wins, even
  * when it un-meets a milestone. Within one call the order of `observations` does not matter, except
  * that the last of several with the same `at` wins. Ids the plan does not have are ignored, so
- * progress survives a plan being revised.
+ * progress survives a plan being revised; a captured value its objective no longer declares is removed.
  */
 export function reconcilePlan(plan: Plan, progress: PlanProgress, observations: readonly PlanObservation[]): PlanProgress {
   assertSamePlan(plan, progress);
@@ -207,6 +212,10 @@ export function reconcilePlan(plan: Plan, progress: PlanProgress, observations: 
   const objectivesById = new Map(plan.milestones.flatMap((m) => m.objectives).map((o) => [o.id, o]));
   const milestones = { ...progress.milestones };
   const objectives = { ...progress.objectives };
+  for (const o of objectivesById.values()) {
+    const known = entry(objectives, o.id);
+    if (known !== undefined) objectives[o.id] = { ...known, captured: declared(o, known.captured) };
+  }
   const stale = (o: PlanObservation, known: { observedAt: string } | undefined) =>
     known !== undefined && Date.parse(o.at) < Date.parse(known.observedAt);
 
@@ -280,7 +289,7 @@ export function planLines(plan: Plan, progress: PlanProgress | null | undefined)
     lines.push(`[${m.id}] ${m.title === undefined ? '' : `${m.title}: `}${m.check} (${state})`);
     for (const o of m.objectives) {
       const seen = entry(progress?.objectives, o.id);
-      const captured = Object.entries(seen?.captured ?? {}).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
+      const captured = Object.entries(declared(o, seen?.captured)).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
       if (seen !== undefined && (seen.status !== 'open' || captured.length > 0))
         lines.push(`  [${o.id}] ${seen.status}${captured.length > 0 ? ` (${captured.join(', ')})` : ''}`);
       if (o.id === step?.objective?.id) lines.push(`  [${o.id}] next: ${o.prompt}`);

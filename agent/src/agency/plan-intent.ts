@@ -37,6 +37,15 @@ export const DEFAULT_MIN_CONFIDENCE = 0.5;
 
 const label = (plan: Plan) => plan.title ?? plan.id;
 
+/** `definePlan` sees one plan at a time; with a shared id, the plan described and the plan chosen could differ. */
+function assertUniquePlans(plans: readonly Plan[]): void {
+  const seen = new Set<string>();
+  for (const { id } of plans) {
+    if (seen.has(id)) throw new Error(`two plans share the id "${id}"`);
+    seen.add(id);
+  }
+}
+
 /** The plan in progress: known, and not yet complete. */
 function activePlan(plans: readonly Plan[], progress: PlanProgress | null | undefined): Plan | null {
   const plan = plans.find((p) => p.id === progress?.planId);
@@ -51,16 +60,38 @@ function candidatePlans(plans: readonly Plan[], active: Plan | null): DescribedP
 }
 
 /**
+ * The question that matches a user to one of a known plan's personas, keyed `persona.<planId>`;
+ * empty when the plan has none. Ask it once the plan is settled: after a confirmed switch, or when
+ * the host chose the plan itself. Read the answer with `resolvePersona`.
+ */
+export function personaQuestions(plan: Plan): Record<string, ChoiceQuestion> {
+  if (plan.personas === undefined || plan.personas.length === 0) return {};
+  return {
+    [personaQuestion(plan.id)]: {
+      type: 'choice',
+      instructions: `If the user is on the plan "${label(plan)}", which of these describes them best?`,
+      criteria: {
+        ...Object.fromEntries(plan.personas.map((p) => [p.id, p.description])),
+        [NONE]: 'None of these, or not clear yet',
+      },
+    },
+  };
+}
+
+/**
  * The questions that work out the user's intent, keyed by question id.
  *
  * With no plan in progress: `plan` (which one, or none), and `persona.<planId>` for each candidate
  * that has personas, since questions are answered together and cannot depend on each other. With a
- * plan in progress: only `switch` (stay, or which other plan). Empty when there is nothing to decide.
+ * plan in progress: only `switch` (stay, or which other plan); once a switch is confirmed, ask
+ * `personaQuestions` for the new plan. Empty when there is nothing to decide. Throws when two plans
+ * share an id.
  */
 export function classifyQuestions(
   plans: readonly Plan[],
   progress: PlanProgress | null | undefined,
 ): Record<string, ChoiceQuestion> {
+  assertUniquePlans(plans);
   const active = activePlan(plans, progress);
   const candidates = candidatePlans(plans, active);
   if (candidates.length === 0) return {};
@@ -77,25 +108,16 @@ export function classifyQuestions(
       },
     };
   }
-  const questions: Record<string, ChoiceQuestion> = {
-    [PLAN]: {
-      type: 'choice',
-      instructions: 'Which plan fits what the user wants to do?',
-      criteria: { ...options, [NONE]: 'None of these plans fits' },
-    },
-  };
-  for (const plan of candidates) {
-    if (plan.personas === undefined || plan.personas.length === 0) continue;
-    questions[personaQuestion(plan.id)] = {
-      type: 'choice',
-      instructions: `If the user is on the plan "${label(plan)}", which of these describes them best?`,
-      criteria: {
-        ...Object.fromEntries(plan.personas.map((p) => [p.id, p.description])),
-        [NONE]: 'None of these, or not clear yet',
+  return Object.assign(
+    {
+      [PLAN]: {
+        type: 'choice',
+        instructions: 'Which plan fits what the user wants to do?',
+        criteria: { ...options, [NONE]: 'None of these plans fits' },
       },
-    };
-  }
-  return questions;
+    },
+    ...candidates.map(personaQuestions),
+  );
 }
 
 export interface PlanCandidate {
@@ -107,7 +129,10 @@ export interface PlanCandidate {
 }
 
 export type PlanIntent =
-  /** `switched`: this is a different plan from the one in progress. Confirm with the user before moving them. */
+  /**
+   * `switched`: this is a different plan from the one in progress. Confirm with the user before moving
+   * them. `personaId` is null then unless a persona was asked too: follow up with `personaQuestions`.
+   */
   | { type: 'plan'; planId: string; personaId: string | null; switched: boolean }
   /** Not sure: ask the user, offering these, most likely first. Includes the plan in progress. */
   | { type: 'ask'; candidates: PlanCandidate[] }
@@ -122,31 +147,47 @@ export interface ResolveIntentOptions {
   minConfidence?: number;
 }
 
+const sure = (answer: DecisionAnswer | undefined, minConfidence: number) => (answer?.confidence ?? 0) >= minConfidence;
+
+/** The persona a `personaQuestions` answer names, or null when it is unsure, missing, or none of them. */
+export function resolvePersona(
+  plan: Plan,
+  answers: Readonly<Record<string, DecisionAnswer | undefined>>,
+  minConfidence: number = DEFAULT_MIN_CONFIDENCE,
+): string | null {
+  const answer = answers[personaQuestion(plan.id)];
+  if (!sure(answer, minConfidence)) return null;
+  return plan.personas?.find((p) => p.id === answer?.choice)?.id ?? null;
+}
+
 /**
  * Maps decision results back to a plan and persona. An unsure, missing or unrecognized plan answer
  * is `ask`, except that a missing `switch` answer keeps the user on the plan in progress: a failed
- * decision is no sign of drift. An unsure persona is null and never holds up the plan.
+ * decision is no sign of drift. An unsure persona is null and never holds up the plan. Throws when
+ * two plans share an id.
  */
 export function resolveIntent(
   answers: Readonly<Record<string, DecisionAnswer | undefined>>,
   { plans, progress, minConfidence = DEFAULT_MIN_CONFIDENCE }: ResolveIntentOptions,
 ): PlanIntent {
+  assertUniquePlans(plans);
   const active = activePlan(plans, progress);
   const candidates = candidatePlans(plans, active);
   const answer = answers[active === null ? PLAN : SWITCH];
-  const sure = (a: DecisionAnswer | undefined) => (a?.confidence ?? 0) >= minConfidence;
 
-  if (active !== null && (candidates.length === 0 || answer === undefined || (answer.choice === STAY && sure(answer))))
+  if (active !== null && (candidates.length === 0 || answer === undefined || (answer.choice === STAY && sure(answer, minConfidence))))
     return { type: 'plan', planId: active.id, personaId: progress?.personaId ?? null, switched: false };
   if (candidates.length === 0) return { type: 'none' };
-  if (sure(answer)) {
+  if (sure(answer, minConfidence)) {
     if (active === null && answer?.choice === NONE) return { type: 'none' };
     const chosen = candidates.find((p) => p.id === answer?.choice);
-    if (chosen !== undefined) {
-      const persona = answers[personaQuestion(chosen.id)];
-      const known = sure(persona) ? chosen.personas?.find((p) => p.id === persona?.choice) : undefined;
-      return { type: 'plan', planId: chosen.id, personaId: known?.id ?? null, switched: active !== null };
-    }
+    if (chosen !== undefined)
+      return {
+        type: 'plan',
+        planId: chosen.id,
+        personaId: resolvePersona(chosen, answers, minConfidence),
+        switched: active !== null,
+      };
   }
 
   const probabilities = new Map(Object.entries(answer?.probabilities ?? {}));

@@ -143,6 +143,20 @@ describe('reconcilePlan', () => {
     expect(p.objectives.sun?.captured).not.toHaveProperty('email');
   });
 
+  it('drops a captured value once a revised plan no longer declares it', () => {
+    const revision = (captures: string[]) =>
+      definePlan({ id: 'p', milestones: [{ id: 'a', check: 'x', objectives: [objective('who', { captures })] }] });
+    const before = revision(['name', 'phone']);
+    const after = revision(['name']);
+    const old = reconcilePlan(before, emptyPlanProgress(before), [obj('who', 1, 'done', { name: 'Sam', phone: '555' })]);
+    // Out of the prompt at once, even before anything is reconciled.
+    expect(planLines(after, old)).toContain('  [who] done (name="Sam")');
+    // And out of the stored progress at the next reconcile, whatever that observes.
+    const pruned = reconcilePlan(after, old, []);
+    expect(pruned.objectives.who).toEqual({ status: 'done', captured: { name: 'Sam' }, since: t(1), observedAt: t(1) });
+    expect(reconcilePlan(after, pruned, [])).toBe(pruned);
+  });
+
   it('ignores ids the plan does not have and rejects an invalid time', () => {
     expect(reconcilePlan(plan, empty, [met('gone', 1), obj('constructor', 1, 'done')])).toBe(empty);
     expect(() => reconcilePlan(plan, empty, [{ kind: 'milestone', id: 'spot', at: 'soon', met: true }])).toThrow(/invalid time/);
