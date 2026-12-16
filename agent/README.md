@@ -38,6 +38,7 @@ Strands SDK and `zod`.
 | `DynamoSnapshotStorage` | Implements Strands' `SnapshotStorage` port against the single table. |
 | `DEFAULT_MODEL_ID`, `DEFAULT_REGION`, `DEFAULT_SYSTEM_PROMPT`, `DEFAULT_MAX_TOKENS`, `DEFAULT_TEMPERATURE` | Config constants (env-overridable). |
 | wire types — `ServerMessage`, `ClientMessage`, `AgentStreamEventBody`, `QuickReply`, `SendMessage` | The streaming contract shared with the UI client. |
+| `@readysetcloud/agent/decisions` — `createDecisionClient(config, options)` | Fast typed decisions (yes/no, choose one, score) from a swappable decision model, falling back to a Bedrock model when it is unsure. Strands-free. See [Decisions](#decisions-readysetcloudagentdecisions). |
 | `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `definePlan` / `reconcilePlan` / `nextStep` / `guidedPlanTurn`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Also [guided plans](#guided-plans). Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
 
 Cross-session memory is **not** built into `createAssistant`. Pass a Strands
@@ -58,7 +59,8 @@ integrations.
 
 `@readysetcloud/agent/agency` is likewise Strands-free: the trigger router,
 agendas, guided plans, commitments, check-ins, and the agent state store (see
-[Agency](#persistent-agents--a-build-tool-readysetcloudagentagency)).
+[Agency](#persistent-agents--a-build-tool-readysetcloudagentagency)). So is
+`@readysetcloud/agent/decisions` (see [Decisions](#decisions-readysetcloudagentdecisions)).
 
 ## Agent types
 
@@ -740,7 +742,7 @@ are unsure about it. Without it, the plan is the one you name.
 
 ```ts
 decisions: {
-  decide: ({ state, questions }, turn) => decisionClient.decide({ state, questions }, turn),
+  decide: decisionClient.decide,        // see Decisions
   onPlan: ({ planId, personaId }, turn) => saveSessionPlan(turn.sessionId, planId, personaId),
 },
 ```
@@ -766,7 +768,9 @@ onProposal: (proposal, turn) => saveProposal(turn.sessionId, proposal, { signal:
   default pair (`GUIDED_ACTIONS.confirm` / `decline`, `value` = objective id). When
   `reply` carries a confirm action, check it against the proposal you kept, then
   record it **before** calling `handleUserMessage`, so the turn reads the new
-  progress. Drop the kept proposal on any other message.
+  progress. Drop the kept proposal on any other message. If you also accept a typed
+  "yes", pass it on as a confirm `reply`, or it is read as an answer to the next
+  objective.
 - **Confirm chips are held back.** A chip with `action: 'confirm'` in a plan, or
   returned by your review, is never sent without a saved proposal. Without
   `reviewObjective`, such an objective is never proposed. One with no confirm chip is
@@ -908,6 +912,79 @@ for how the runtime resolves specs and forwards verified identity via
 delivery), run the outer call as a task (`runAgentTask`) and let its lenses call
 `runAgent`. Streaming a run's tokens is not covered here — `runAgent` buffers
 the final answer.
+
+## Decisions (`@readysetcloud/agent/decisions`)
+
+For branch points where a chat model is too slow: ask typed questions, get an
+answer with probabilities, in one call. Questions use the `/v1/systemone` shape.
+
+```ts
+import { createDecisionClient } from '@readysetcloud/agent/decisions';
+
+const { decide } = createDecisionClient(
+  {
+    backend: { type: 'jev' },
+    fallback: { modelId: 'us.amazon.nova-lite-v1:0' },
+    minConfidence: 0.6,
+    thresholds: { switch: 0.8 },
+  },
+  { apiKeys: { jev: () => getSecret('jev-api-key') } },
+);
+
+const { answers } = await decide({
+  state: message,
+  questions: {
+    team: { type: 'choice', instructions: 'Who should handle this?', criteria: { billing: 'Payments', tech: 'Bugs' } },
+    urgent: { type: 'noul', instructions: 'Is this urgent?' },                       // yes or no
+    mood: { type: 'score', instructions: 'How upset are they?', criteria: ['Calm', 'Annoyed', 'Furious'] },
+  },
+}, { signal, correlationId });
+
+answers.team;   // { type: 'choice', choice, probabilities, confidence, backend, model, latencyMs }
+```
+
+| `backend` | Reached by | Needs |
+| --- | --- | --- |
+| `{ type: 'jev' }` | TypeSafe's API | `apiKeys.jev` |
+| `{ type: 'liquid' }` | Liquid's API | `apiKeys.liquid` |
+| `{ type: 'strands-decider', url }` | A server you host (`strands-decider serve` or vLLM) | its host in `allowedHosts`; a key if it wants one |
+| `{ type: 'strands-decider', functionName }` | Direct Lambda invoke: its GPU function has no URL | `lambda:InvokeFunction` |
+| `{ type: 'strands-decider', endpointName }` | A SageMaker endpoint | `sagemaker:InvokeEndpoint` |
+
+All take an optional `model` (`jev-latest` and `d1:latest` by default; pin one to
+keep behavior stable) and `timeoutMs` (default 2000).
+
+- **Cascade.** Answers below their threshold go to the `fallback` Bedrock model,
+  together, in a second call. So does everything when the backend fails, is too slow
+  (`timeoutMs`), or sends something that doesn't fit the question. The unsure answer
+  is kept as `first`. Without a fallback, unsure answers are returned as they are.
+- **Thresholds** are per question id; `persona` also covers `persona.<anything>`.
+  Anything else uses `minConfidence` (default 0.5). An answer at the threshold passes.
+- **`confidence` is how concentrated the probabilities are,** not the chance of being
+  right, and backends compute it differently. Tune thresholds when you change one.
+  Yes/no answers usually come without it, so it is computed as `|2p - 1|`. The Bedrock
+  model's probabilities are its own estimates and are not calibrated.
+- **Failures** go to `onError` as a `DecisionError`. `decide` rejects only when
+  nothing was answered, or at once when `signal` aborts. `timeoutMs` covers all of a
+  step, including fetching the key.
+- **Logging.** Every decision says who gave it and how long the call took, so log
+  `answers`. A `DecisionError` has only a `backend`, a `code` and an HTTP `status`.
+  It leaves out the original error, which can quote the content you sent.
+
+**As session config.** The config is plain JSON with no secrets, so store it with the
+session and changing the backend or a threshold needs no deploy:
+
+```ts
+await createSession({ userId, decisions: { backend: { type: 'liquid' }, minConfidence: 0.7 } });
+// in the host, at connect:
+const client = config.decisions && createDecisionClient(config.decisions, { apiKeys, allowedHosts });
+```
+
+A bad config throws here rather than on every turn. Keep `allowedHosts` in the
+host's own settings: it is what stops a session row from sending users' messages, or
+your key, somewhere else. With none, every `url` is refused. An existing session
+keeps the config it was created with. The shared rsc-core runtime does not use
+`decisions`.
 
 ## Built-in tools
 

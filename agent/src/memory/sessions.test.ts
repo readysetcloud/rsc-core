@@ -133,6 +133,14 @@ describe('getSessionConfig', () => {
     expect(send.mock.calls[0][0].input.Key).toEqual({ pk: 'SESSION#sess-1', sk: 'CONFIG' });
   });
 
+  it('stores and returns the decision config', async () => {
+    const decisions = { backend: { type: 'jev' as const }, thresholds: { switch: 0.8 } };
+    const created = await createSession({ userId: 'user-1', decisions });
+    expect(created.decisions).toEqual(decisions);
+    send.mockResolvedValueOnce({ Item: send.mock.calls[0][0].input.Item });
+    expect((await getSessionConfig(created.sessionId))?.decisions).toEqual(decisions);
+  });
+
   it('returns null when there is no config row', async () => {
     send.mockResolvedValueOnce({});
     expect(await getSessionConfig('missing')).toBeNull();
