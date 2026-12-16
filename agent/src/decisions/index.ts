@@ -8,6 +8,7 @@ export {
   type DecisionClient,
   type DecisionClientOptions,
 } from './client.js';
+export { DecisionError, type DecisionErrorCode } from './errors.js';
 export type { ApiKey, BackendOptions } from './backends.js';
 export {
   decisionConfigSchema,

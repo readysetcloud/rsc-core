@@ -1,3 +1,4 @@
+import { DecisionError, parseJson } from './errors.js';
 import type { DecisionBackendConfig, DecisionRequest } from './types.js';
 
 // How each backend is reached. They all take the same `/v1/systemone` body, so a
@@ -63,7 +64,14 @@ function http(url: string, name: DecisionBackendConfig['type'], model: string | 
   return {
     model: model ?? name,
     async send(request, { signal, correlationId }) {
-      const key = typeof apiKey === 'function' ? await apiKey() : apiKey;
+      let key: string | undefined;
+      try {
+        key = typeof apiKey === 'function' ? await apiKey() : apiKey;
+      } catch {
+        throw new DecisionError(name, 'credentials');
+      }
+      // The key may have come too late: send nothing once nobody is waiting.
+      signal.throwIfAborted();
       const response = await send(url, {
         method: 'POST',
         headers: {
@@ -77,11 +85,10 @@ function http(url: string, name: DecisionBackendConfig['type'], model: string | 
         signal,
       });
       if (!response.ok) {
-        // The body can quote the user's message, so it stays out of the error and the logs.
-        await response.body?.cancel();
-        throw new Error(`${name} answered ${response.status}`);
+        void response.body?.cancel().catch(() => {});
+        throw new DecisionError(name, 'request_failed', response.status);
       }
-      return response.json();
+      return parseJson(await response.text(), name);
     },
   };
 }
@@ -95,12 +102,13 @@ function lambda(functionName: string, region: string | undefined, model: string 
     model: model ?? 'strands-decider',
     async send(request, { signal }) {
       const { client, InvokeCommand } = await load();
+      signal.throwIfAborted();
       const result = await client.send(
         new InvokeCommand({ FunctionName: functionName, Payload: JSON.stringify(bodyOf(request, model)) }),
         { abortSignal: signal },
       );
-      if (result.FunctionError !== undefined) throw new Error(`strands-decider function failed: ${result.FunctionError}`);
-      return JSON.parse(new TextDecoder().decode(result.Payload));
+      if (result.FunctionError !== undefined) throw new DecisionError('strands-decider', 'request_failed');
+      return parseJson(new TextDecoder().decode(result.Payload), 'strands-decider');
     },
   };
 }
@@ -117,6 +125,7 @@ function sageMaker(endpointName: string, region: string | undefined, model: stri
     model: model ?? 'strands-decider',
     async send(request, { signal }) {
       const { client, InvokeEndpointCommand } = await load();
+      signal.throwIfAborted();
       const result = await client.send(
         new InvokeEndpointCommand({
           EndpointName: endpointName,
@@ -126,7 +135,7 @@ function sageMaker(endpointName: string, region: string | undefined, model: stri
         }),
         { abortSignal: signal },
       );
-      return JSON.parse(new TextDecoder().decode(result.Body));
+      return parseJson(new TextDecoder().decode(result.Body), 'strands-decider');
     },
   };
 }

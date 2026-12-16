@@ -3,6 +3,7 @@ import { guidedPlanTurn } from '../agency/guided-turn.js';
 import { definePlan } from '../agency/plan.js';
 import { confidenceOf } from './answers.js';
 import { createDecisionClient, type DecisionClientOptions } from './client.js';
+import { DecisionError } from './errors.js';
 import type { DecisionConfig, DecisionQuestion } from './types.js';
 
 const aws = vi.hoisted(() => ({
@@ -116,7 +117,7 @@ describe('backend contracts', () => {
     aws.lambda.mockResolvedValue({ FunctionError: 'Unhandled', Payload: bytes({ errorMessage: state }) });
     const { client } = setup({ backend: { type: 'strands-decider', functionName: 'f' } });
     const error = await client.decide({ state, questions }).catch((e: Error) => e);
-    expect(String((error as Error).cause)).toContain('function failed: Unhandled');
+    expect(error).toMatchObject({ code: 'unanswered', cause: { backend: 'strands-decider', code: 'request_failed' } });
   });
 
   it('keeps the confidence vLLM gives a yes/no answer', async () => {
@@ -210,7 +211,7 @@ describe('cascade', () => {
     bedrockSays({ q0: { o0: 1, o1: 0 } });
     const { client, onError } = setup(config, {}, { fetch: async () => new Response(`bad: ${state}`, { status: 429 }) });
     expect((await client.decide({ state, questions: { q: pick } }, { correlationId: 'c-2' })).answers.q?.backend).toBe('bedrock');
-    expect(onError).toHaveBeenCalledExactlyOnceWith(new Error('jev answered 429'), { backend: 'jev', correlationId: 'c-2' });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(new DecisionError('jev', 'request_failed', 429), { backend: 'jev', correlationId: 'c-2' });
   });
 
   it('falls back when the backend is too slow', async () => {
@@ -224,7 +225,7 @@ describe('cascade', () => {
     aws.bedrock.mockRejectedValue(new Error('throttled'));
     const failing = setup(config, { answers: { q: says(0.1) } });
     expect((await failing.client.decide({ state, questions: { q: pick } })).answers.q).toMatchObject({ backend: 'jev', confidence: 0.1 });
-    expect(failing.onError).toHaveBeenCalledWith(new Error('throttled'), { backend: 'bedrock' });
+    expect(failing.onError).toHaveBeenCalledWith(new DecisionError('bedrock', 'request_failed'), { backend: 'bedrock' });
     const alone = setup({ ...jev, minConfidence: 0.6 }, { answers: { q: says(0.1) } });
     expect((await alone.client.decide({ state, questions: { q: pick } })).answers.q).toMatchObject({ confidence: 0.1 });
   });
@@ -285,4 +286,158 @@ it('plugs into guidedPlanTurn as it is', async () => {
   expect(onPlan).toHaveBeenCalledWith({ planId: 'okra', personaId: null }, expect.anything());
   expect(guidance && guidance.context?.join('\n')).toContain('[sow] next');
   expect(new Headers(fetch.mock.calls[0]![1]?.headers).get('x-correlation-id')).toBe('c-3');
+});
+
+describe('what a provider sends is not trusted', () => {
+  const pick = { type: 'choice', instructions: 'Which?', criteria: { a: 'A', b: 'B' } } satisfies DecisionQuestion;
+  const rate = { type: 'score', instructions: 'How?', criteria: ['Low', 'Mid', 'High'] } satisfies DecisionQuestion;
+  const config: DecisionConfig = { ...jev, fallback: { modelId: 'small' } };
+  const bedrockSays = (input: unknown) =>
+    aws.bedrock.mockResolvedValue({ output: { message: { content: [{ toolUse: { name: 'answer', input } }] } } });
+
+  it.each<[string, DecisionQuestion, unknown]>([
+    ['every option certain', pick, { type: 'choice', choice: 'a', probabilities: { a: 1, b: 1 } }],
+    ['the same, with a confidence', pick, { type: 'choice', choice: 'a', probabilities: { a: 1, b: 1 }, confidence: 1 }],
+    ['an option missing', pick, { type: 'choice', choice: 'a', probabilities: { a: 1 }, confidence: 1 }],
+    ['no probabilities', pick, { type: 'choice', choice: 'a', confidence: 1 }],
+    ['a probability that is not one', pick, { type: 'choice', choice: 'a', probabilities: { a: 1.5, b: -0.5 }, confidence: 1 }],
+    ['too little in all', pick, { type: 'choice', choice: 'a', probabilities: { a: 0.5, b: 0.1 }, confidence: 1 }],
+    ['a choice its probabilities reject', pick, { type: 'choice', choice: 'a', probabilities: { a: 0.1, b: 0.9 }, confidence: 1 }],
+    ['only the first level', rate, { type: 'score', score: 0, probabilities: { 0: 1 } }],
+    ['levels that are all zero', rate, { type: 'score', score: 0, probabilities: { 0: 0, 1: 0, 2: 0 } }],
+    ['a score its probabilities reject', rate, { type: 'score', score: 2, probabilities: { 0: 1, 1: 0, 2: 0 }, confidence: 1 }],
+  ])('falls back on %s', async (_what, question, answer) => {
+    bedrockSays({ q0: { o0: 0, o1: 1, o2: 0 } });
+    const { client } = setup(config, { answers: { q: answer } });
+    const { answers } = await client.decide({ state, questions: { q: question } });
+    expect(answers.q).toMatchObject({ backend: 'bedrock' });
+    expect(answers.q?.first).toBeUndefined();
+  });
+
+  it('accepts rounding, and the score in the vLLM docs', async () => {
+    const { client } = setup(config, { answers: {
+      third: { type: 'choice', choice: 'b', probabilities: { a: 0.33, b: 0.33, c: 0.33 }, confidence: 0.9 },
+      tone: { type: 'score', score: 0.6, probabilities: { 0: 0.7, 1: 0.2, 2: 0.1 }, confidence: 0.65 },
+    } });
+    const third = { ...pick, criteria: { a: 'A', b: 'B', c: 'C' } };
+    const { answers } = await client.decide({ state, questions: { third, tone: rate } });
+    expect(answers).toMatchObject({ third: { backend: 'jev', choice: 'b' }, tone: { backend: 'jev', score: 0.6 } });
+  });
+
+  it.each([
+    ['leaves an option out', { q0: { o0: 1 } }],
+    ['gives something that is not a probability', { q0: { o0: 1, o1: 'no' } }],
+    ['gives nothing any weight', { q0: { o0: 0, o1: 0 } }],
+    ['answers with something else', { q0: 'a' }],
+  ])('does not take the fallback for an answer when it %s', async (_what, input) => {
+    bedrockSays(input);
+    const unsure = { type: 'choice', choice: 'a', probabilities: { a: 0.55, b: 0.45 }, confidence: 0.1 };
+    const { client } = setup(config, { answers: { q: unsure } });
+    expect((await client.decide({ state, questions: { q: pick } })).answers.q).toMatchObject({ backend: 'jev', confidence: 0.1 });
+    await expect(setup(config, { answers: {} }).client.decide({ state, questions: { q: pick } })).rejects.toThrow('no question could be answered');
+  });
+});
+
+describe('deadlines and cancellation', () => {
+  const q = { q: { type: 'noul', instructions: 'Yes?' } } satisfies Record<string, DecisionQuestion>;
+  const config: DecisionConfig = { backend: { type: 'jev', timeoutMs: 20 }, fallback: { modelId: 'small', timeoutMs: 20 } };
+  const never = () => new Promise<never>(() => {});
+  const bedrockAnswers = () =>
+    aws.bedrock.mockResolvedValue({ output: { message: { content: [{ toolUse: { name: 'answer', input: { q0: { o0: 1, o1: 0 } } } }] } } });
+
+  it.each<[string, DecisionClientOptions]>([
+    ['a key that never comes', { apiKeys: { jev: never } }],
+    ['a fetch that ignores its signal', { fetch: never }],
+  ])('gives up on %s', async (_what, options) => {
+    bedrockAnswers();
+    const { client, onError } = setup(config, {}, options);
+    expect((await client.decide({ state, questions: q })).answers.q?.backend).toBe('bedrock');
+    expect(onError).toHaveBeenCalledExactlyOnceWith(new DecisionError('jev', 'timeout'), { backend: 'jev' });
+  });
+
+  it('sends nothing when the key comes too late', async () => {
+    bedrockAnswers();
+    let supply!: (key: string) => void;
+    const { client, fetch } = setup(config, {}, { apiKeys: { jev: () => new Promise((resolve) => { supply = resolve; }) } });
+    await client.decide({ state, questions: q });
+    supply('late');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a fallback that ignores its signal', async () => {
+    aws.bedrock.mockImplementation(never);
+    const { client, onError } = setup(config, { answers: {} });
+    await expect(client.decide({ state, questions: q })).rejects.toMatchObject({ code: 'unanswered', cause: { code: 'timeout' } });
+    expect(onError).toHaveBeenCalledWith(new DecisionError('bedrock', 'timeout'), { backend: 'bedrock' });
+  });
+
+  it('rejects at once when the caller aborts, even if the backend then answers', async () => {
+    const controller = new AbortController();
+    let respond!: () => void;
+    const { client, onError } = setup({ ...config, backend: { type: 'jev' } }, {}, {
+      fetch: () => new Promise((resolve) => { respond = () => resolve(Response.json({ answers: { q: { type: 'noul', noul: 1 } } })); }),
+    });
+    const decision = client.decide({ state, questions: q }, { signal: controller.signal });
+    await vi.waitFor(() => expect(respond).toBeDefined());
+    controller.abort(new Error('gone'));
+    await expect(decision).rejects.toThrow('gone');
+    respond();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(aws.bedrock).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('discards an answer that arrives as the caller aborts', async () => {
+    const controller = new AbortController();
+    const { client } = setup(config, {}, {
+      fetch: async () => ({ ok: true, text: async () => { controller.abort(new Error('gone')); return '{"answers":{"q":{"type":"noul","noul":1}}}'; } }) as Response,
+    });
+    await expect(client.decide({ state, questions: q }, { signal: controller.signal })).rejects.toThrow('gone');
+  });
+});
+
+describe('privacy of errors', () => {
+  const SECRET = 'SENTINEL private message';
+  const q = { q: { type: 'noul', instructions: 'Yes?' } } satisfies Record<string, DecisionQuestion>;
+  const decider = (via: object) => ({ backend: { type: 'strands-decider', ...via } }) as DecisionConfig;
+  const raw = (text: string) => new TextEncoder().encode(text);
+  const leak = () => Object.assign(new Error(SECRET), { $metadata: { httpStatusCode: 403 }, $response: { body: SECRET } });
+  /** Everything a logger could print: messages, stacks, causes and own fields. */
+  const printed = (value: unknown): string => {
+    if (!(value instanceof Error)) return JSON.stringify(value) ?? '';
+    return [value.message, value.stack, JSON.stringify(value), value.cause === undefined ? '' : printed(value.cause)].join();
+  };
+
+  it.each<[string, DecisionConfig, DecisionClientOptions, () => void]>([
+    ['a malformed body', jev, { fetch: async () => new Response(SECRET) }, () => {}],
+    ['an error body', jev, { fetch: async () => new Response(SECRET, { status: 422 }) }, () => {}],
+    ['a failed fetch', jev, { fetch: async () => { throw leak(); } }, () => {}],
+    ['a failed key supplier', jev, { apiKeys: { jev: () => { throw leak(); } } }, () => {}],
+    ['a malformed Lambda payload', decider({ functionName: 'f' }), {}, () => aws.lambda.mockResolvedValue({ Payload: raw(SECRET) })],
+    ['a Lambda function error', decider({ functionName: 'f' }), {}, () => aws.lambda.mockResolvedValue({ FunctionError: SECRET, Payload: raw(SECRET) })],
+    ['a malformed SageMaker body', decider({ endpointName: 'e' }), {}, () => aws.sagemaker.mockResolvedValue({ Body: raw(SECRET) })],
+    ['an AWS SDK error', decider({ endpointName: 'e' }), {}, () => aws.sagemaker.mockRejectedValue(leak())],
+  ])('%s is reported without its content', async (_what, config, options, arrange) => {
+    arrange();
+    aws.bedrock.mockRejectedValue(leak());
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const onError of [vi.fn(), undefined]) {
+      const { client } = setup({ ...config, fallback: { modelId: 'small' } }, {}, { ...options, onError });
+      const thrown = await client.decide({ state: SECRET, questions: q }).catch((error: unknown) => error);
+      expect(thrown).toBeInstanceOf(DecisionError);
+      expect(printed(thrown)).not.toContain('SENTINEL');
+      const reported = onError === undefined ? log.mock.calls.flat() : onError.mock.calls.flat();
+      expect(reported.length).toBeGreaterThan(0);
+      expect(reported.map(printed).join()).not.toContain('SENTINEL');
+    }
+    log.mockRestore();
+  });
+
+  it('keeps the status of an AWS error', async () => {
+    aws.sagemaker.mockRejectedValue(leak());
+    const { client, onError } = setup(decider({ endpointName: 'e' }));
+    await client.decide({ state, questions: q }).catch(() => {});
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'request_failed', status: 403 }), expect.anything());
+  });
 });

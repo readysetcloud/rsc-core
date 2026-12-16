@@ -964,9 +964,12 @@ keep behavior stable) and `timeoutMs` (default 2000).
   right, and backends compute it differently. Tune thresholds when you change one.
   Yes/no answers usually come without it, so it is computed as `|2p - 1|`. The Bedrock
   model's probabilities are its own estimates and are not calibrated.
-- **Failures** go to `onError`. `decide` rejects only when nothing was answered.
+- **Failures** go to `onError` as a `DecisionError`. `decide` rejects only when
+  nothing was answered, or at once when `signal` aborts. `timeoutMs` covers all of a
+  step, including fetching the key.
 - **Logging.** Every decision says who gave it and how long the call took, so log
-  `answers`. Error messages never contain the content you sent.
+  `answers`. A `DecisionError` has only a `backend`, a `code` and an HTTP `status`.
+  It leaves out the original error, which can quote the content you sent.
 
 **As session config.** The config is plain JSON with no secrets, so store it with the
 session and changing the backend or a threshold needs no deploy:

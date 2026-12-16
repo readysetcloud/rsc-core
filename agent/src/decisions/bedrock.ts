@@ -1,5 +1,6 @@
 import type { ToolInputSchema } from '@aws-sdk/client-bedrock-runtime';
-import { decisionFrom, optionIds } from './answers.js';
+import { decisionFrom, isRecord, optionIds, readProbabilities } from './answers.js';
+import { DecisionError } from './errors.js';
 import type { Decision, DecisionFallbackConfig, DecisionQuestion, DecisionRequest } from './types.js';
 
 // The fallback: a Bedrock model answers the same questions through a forced tool
@@ -38,6 +39,7 @@ export function createBedrockFallback({ modelId, region }: DecisionFallbackConfi
 
   return async ({ state, questions }: DecisionRequest, signal: AbortSignal): Promise<Record<string, Decision>> => {
     const { client, ConverseCommand } = await load();
+    signal.throwIfAborted();
     // Keys are our own (q0, o0): ids are the host's, and may not be legal property names for a tool.
     const asked = Object.entries(questions).map(([id, question], q) => ({
       id,
@@ -85,21 +87,18 @@ export function createBedrockFallback({ modelId, region }: DecisionFallbackConfi
     );
     const source = { backend: 'bedrock', model: modelId, latencyMs: Math.round(performance.now() - started) };
 
-    const input = response.output?.message?.content?.find((block) => block.toolUse?.name === TOOL)?.toolUse?.input as
-      | Record<string, Record<string, unknown> | undefined>
-      | undefined;
-    if (input === undefined || input === null) throw new Error('bedrock fallback gave no answers');
+    const input = response.output?.message?.content?.find((block) => block.toolUse?.name === TOOL)?.toolUse?.input as unknown;
+    if (!isRecord(input)) throw new DecisionError('bedrock', 'invalid_response');
 
     const decisions: Record<string, Decision> = {};
     for (const { id, question, key, options } of asked) {
-      const weights = options.map((o) => {
-        const p = input[key]?.[o.key];
-        return typeof p === 'number' && p > 0 && Number.isFinite(p) ? p : 0;
-      });
-      const total = weights.reduce((sum, p) => sum + p, 0);
-      if (total === 0) continue;
-      // Models rarely make them add up to exactly 1.
-      const probabilities = Object.fromEntries(options.map((o, i) => [o.optionId, (weights[i] ?? 0) / total]));
+      const given = input[key];
+      if (!isRecord(given)) continue;
+      const weights = readProbabilities(question, Object.fromEntries(options.map((o) => [o.optionId, given[o.key]])));
+      const total = Object.values(weights ?? {}).reduce((sum, p) => sum + p, 0);
+      if (weights === undefined || total === 0) continue;
+      // Complete, but models rarely make them add up to exactly 1.
+      const probabilities = Object.fromEntries(Object.entries(weights).map(([optionId, p]) => [optionId, p / total]));
       decisions[id] = decisionFrom(question, probabilities, source);
     }
     return decisions;
