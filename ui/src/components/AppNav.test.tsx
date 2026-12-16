@@ -217,15 +217,19 @@ describe('AppNav theme', () => {
 
   it('neither reads nor saves a choice the app owns', () => {
     localStorage.setItem('rsc:theme', 'dark');
-    const { rerender } = render(<AppNav appName="RSC" theme="light" />);
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const { unmount } = render(<AppNav appName="RSC" theme="light" />);
     expect(docTheme()).toBe('light');
     fireEvent.click(toggle());
     expect(docTheme()).toBe('light');
-    localStorage.clear();
+    unmount();
 
-    rerender(<AppNav appName="RSC" defaultTheme="light" applyThemeToDocument={false} />);
+    render(<AppNav appName="RSC" defaultTheme="light" applyThemeToDocument={false} />);
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to dark theme');
     fireEvent.click(toggle());
-    expect(localStorage.getItem('rsc:theme')).toBeNull();
+    expect(getItem).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
   });
 
   it('still toggles when storage is blocked', () => {

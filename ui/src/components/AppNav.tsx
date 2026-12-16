@@ -150,12 +150,12 @@ export function AppNav({
   const headerRef = useRef<HTMLElement>(null);
   const [initialTheme] = useState(defaultTheme);
   const [chosenTheme, setChosenTheme] = useState<AppTheme | null>(null);
+  const remembersTheme = theme === undefined && applyThemeToDocument;
   // External stores rather than effects: the first client render already has the
   // saved theme (no flash), and server rendering falls back without a mismatch.
-  const storedTheme = useSyncExternalStore(subscribeToNothing, readStoredTheme, () => null);
+  const storedTheme = useSyncExternalStore(subscribeToNothing, remembersTheme ? readStoredTheme : noStoredTheme, noStoredTheme);
   const prefersDark = useSyncExternalStore(watchSystemTheme, systemPrefersDark, () => false);
-  const remembersTheme = theme === undefined && applyThemeToDocument;
-  const selectedTheme = theme ?? chosenTheme ?? (remembersTheme ? storedTheme : null) ?? initialTheme;
+  const selectedTheme = theme ?? chosenTheme ?? storedTheme ?? initialTheme;
   const isDark = selectedTheme === 'system' ? prefersDark : selectedTheme === 'dark';
   const visibleServices = useMemo(() => getVisibleServices(services), [services]);
   const visibleNavItems = useMemo(() => navItems.filter((item) => item.visible !== false), [navItems]);
@@ -370,6 +370,8 @@ export function AppNav({
 
 /** The saved theme only changes through the toggle, which re-renders by itself. */
 const subscribeToNothing = () => () => {};
+/** Server rendering, and navs whose app owns the theme: storage is never touched. */
+const noStoredTheme = () => null;
 
 interface AppNavGroup {
   section?: string;
