@@ -15,7 +15,7 @@ import {
 } from './config.js';
 import { DynamoSnapshotStorage } from './memory/dynamo-snapshot-storage.js';
 import { streamTurn, type StrandsStream } from './stream.js';
-import type { SendMessage } from './protocol.js';
+import type { QuickReply, SendMessage } from './protocol.js';
 
 // The assistant factory + turn orchestration. This is the portable core
 // that both an AgentCore Runtime host and any future Lambda-based invoker
@@ -108,6 +108,8 @@ export interface HandleUserMessageOptions {
   sessionId: string;
   /** Callback that pushes each wire-protocol message to the client. */
   send: SendMessage;
+  /** Quick replies to offer once the response has streamed. */
+  suggestions?: readonly QuickReply[];
 }
 
 /**
@@ -127,11 +129,11 @@ export interface HandleUserMessageOptions {
  */
 export async function handleUserMessage(
   agent: Agent,
-  { request, sessionId, send }: HandleUserMessageOptions,
+  { request, sessionId, send, suggestions }: HandleUserMessageOptions,
 ): Promise<string> {
   // `agent.stream()` returns an async iterable of Strands events.
   const stream = agent.stream(request) as unknown as StrandsStream;
-  const response = await streamTurn(stream, { sessionId, send });
+  const response = await streamTurn(stream, { sessionId, send, suggestions });
 
   await agent.memoryManager?.flush();
 

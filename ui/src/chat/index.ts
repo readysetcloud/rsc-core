@@ -3,7 +3,7 @@
 // pull in react-markdown & friends.
 
 export { Chat, type ChatProps } from './Chat';
-export { ChatMessage } from './ChatMessage';
+export { ChatMessage, type ChatMessageProps } from './ChatMessage';
 export {
   useAgentChat,
   type UseAgentChat,
@@ -17,6 +17,8 @@ export {
 } from './WebSocketChatClient';
 export type {
   ServerMessage,
+  ClientMessage,
+  QuickReply,
   AgentStreamEventBody,
   ConnectionStatus,
   ServerMessageListener,

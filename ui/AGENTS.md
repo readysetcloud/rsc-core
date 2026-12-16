@@ -333,12 +333,26 @@ loads that config by `sessionId`, so behavior changes need no redeploy.
 | Export | Purpose |
 | --- | --- |
 | `Chat` | Drop-in chat surface. Props = `useAgentChat` options + `title?`, `initialQuery?`. |
-| `useAgentChat({ sessionId, userId?, getConnectionUrl, autoConnect? })` | Owns connection lifecycle (reconnect/backoff) + streaming state. Build your own UI on it. |
+| `useAgentChat({ sessionId, userId?, getConnectionUrl, autoConnect? })` | Owns connection lifecycle (reconnect/backoff) + streaming state. Build your own UI on it. Returns `suggestions` and `sendReply(reply)` for quick replies. |
 | `WebSocketChatClient` | Framework-agnostic transport; takes the injected `getConnectionUrl`. |
-| `ChatMessage` | Presentational bubble. |
-| types | `ChatProps`, `UseAgentChat`, `UseAgentChatOptions`, `ChatMessageData`, `ServerMessage`, `AgentStreamEventBody`, `ConnectionStatus`, `ServerMessageListener`. |
+| `ChatMessage` | Presentational bubble. Takes `suggestions?`, `onReply?`, `replyDisabled?` to show quick-reply chips. |
+| types | `ChatProps`, `UseAgentChat`, `UseAgentChatOptions`, `ChatMessageData`, `ChatMessageProps`, `QuickReply`, `ClientMessage`, `ServerMessage`, `AgentStreamEventBody`, `ConnectionStatus`, `ServerMessageListener`. |
 
-- Components use the token classes (`card`, `btn-primary`, `input`,
+- **Quick replies** need no setup in `Chat`: when the agent sends suggestions they
+  appear as buttons under its latest message once the turn completes, and clear
+  when the user sends anything. Free text always still works. Tapping one sends
+  its `label` as the message, with the whole reply attached as `reply`. They are
+  only ever offered in the session, and to the user, they were sent to. On your
+  own UI, render `suggestions` under the last agent message and call
+  `sendReply(reply)` with one of those items itself; a copy, or one kept from
+  before, is ignored. A turn with quick replies alone is a message with empty
+  `text`.
+- **Changing `userId` reconnects**, since the server takes identity from the
+  connection. The transcript, any unsent draft in `Chat`, and any turn in progress
+  are cleared, so one user never sees another's conversation. `getConnectionUrl`
+  must return the new user's credentials. Changing only `sessionId` keeps the
+  transcript and connection.
+- Components use the token classes (`card`, `btn-primary`, `btn-ghost`, `input`,
   `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary-600`,
   `bg-error-100`) — no restyling needed, theme follows the host.
 - Markdown bubbles use `prose` classes; they render fine without

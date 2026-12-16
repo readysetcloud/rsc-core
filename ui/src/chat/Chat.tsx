@@ -23,10 +23,25 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function Chat({ title = 'Assistant', initialQuery, ...options }: ChatProps) {
-  const { messages, streamingText, thinkingText, currentTool, isLoading, connectionStatus, sendMessage } =
-    useAgentChat(options);
+  const {
+    messages,
+    streamingText,
+    thinkingText,
+    currentTool,
+    isLoading,
+    connectionStatus,
+    suggestions,
+    sendMessage,
+    sendReply,
+  } = useAgentChat(options);
 
   const [inputText, setInputText] = useState('');
+  // An unsent draft is as private as the transcript the hook clears.
+  const [draftBy, setDraftBy] = useState(options.userId);
+  if (draftBy !== options.userId) {
+    setDraftBy(options.userId);
+    setInputText('');
+  }
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const initialSentRef = useRef(false);
 
@@ -66,9 +81,18 @@ export function Chat({ title = 'Assistant', initialQuery, ...options }: ChatProp
       </header>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
-        {messages.map((message) => (
-          <ChatMessage key={message.id} message={message} />
-        ))}
+        {messages.map((message, index) => {
+          const isLatestFromAgent = index === messages.length - 1 && message.sender === 'agent';
+          return (
+            <ChatMessage
+              key={message.id}
+              message={message}
+              suggestions={isLatestFromAgent ? suggestions : undefined}
+              onReply={sendReply}
+              replyDisabled={disabled}
+            />
+          );
+        })}
 
         {(streamingText || thinkingText) && (
           <div className="flex justify-start">

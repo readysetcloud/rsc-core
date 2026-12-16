@@ -26,7 +26,7 @@ Strands SDK and `zod`.
 | Export | Purpose |
 | --- | --- |
 | `createAssistant({ sessionId, modelId?, systemPrompt?, temperature?, maxTokens?, tools?, memoryManager?, storage? })` | Builds a Strands `Agent` with a DynamoDB session manager (snapshots) and, when a `memoryManager` is passed, cross-session memory (recall + auto-injection + extraction). |
-| `handleUserMessage(agent, { request, sessionId, send })` | Runs one turn: streams wire messages via `send`, flushes the memory manager so the turn is durably captured, returns the assistant text. |
+| `handleUserMessage(agent, { request, sessionId, send, suggestions? })` | Runs one turn: streams wire messages via `send`, offers any `suggestions` as [quick replies](#quick-replies), flushes the memory manager so the turn is durably captured, returns the assistant text. |
 | `createSession({ userId, systemPrompt?, modelId?, temperature?, maxTokens?, title?, tools?, mcpServers?, sessionId?, tableName? })`, `getSessionConfig(sessionId, tableName?)` | Per-session config so a generic host loads prompt/model/tools by `sessionId` at connect (no redeploy to change behavior). `createSession` sets the owner; the host enforces it. `tools` selects first-party tools by name; `mcpServers` attaches external MCP tool sources (see [MCP servers](#mcp-servers-external-tools)). Also on the `./memory` subpath. |
 | `runAgentTask({ taskId, principal, request, buildAgent, … })` | Runs one autonomous (non-chat) task to completion in the host: warm-cache → idempotent claim → `buildAgent` → run → record row → emit result event. See [Autonomous tasks](#autonomous-tasks-non-chat-agents). |
 | `handleTask(agent, { request })` | Buffered sibling of `handleUserMessage`: invokes the agent, flushes memory, returns the final text — no streaming. The single-turn primitive `runAgentTask` wraps. |
@@ -34,10 +34,10 @@ Strands SDK and `zod`.
 | `tool({ name, description, inputSchema, callback })` | Re-export of the Strands tool-definition helper, so hosts define tools without importing the SDK directly. Handlers read trusted context from `context.invocationState`. |
 | `builtinTools`, `BUILTIN_TOOL_NAMES`, `httpRequest`, `notebook` | Shipped first-party tools. `builtinTools` is a ready-made registry (`http_request`, `notebook`) a host spreads into its own; the raw instances attach directly to a `tools` list. `http_request` is the web-search / external-API seam. See [Built-in tools](#built-in-tools). |
 | `createTask` / `startTask` / `finishTask` / `getTask`, `requestAgentTask` / `emitTaskCompleted`, `TaskResultCache` | The autonomous-task data plane: durable task rows (idempotent lifecycle), the EventBridge trigger/result contract, and an in-memory result cache. All Strands-free (on `./memory`). |
-| `streamTurn(stream, { sessionId, send })`, `toStreamEventBodies(event)` | Streaming primitives / the SDK→wire normalizer (the one SDK coupling point). |
+| `streamTurn(stream, { sessionId, send, suggestions? })`, `toStreamEventBodies(event)` | Streaming primitives / the SDK→wire normalizer (the one SDK coupling point). |
 | `DynamoSnapshotStorage` | Implements Strands' `SnapshotStorage` port against the single table. |
 | `DEFAULT_MODEL_ID`, `DEFAULT_REGION`, `DEFAULT_SYSTEM_PROMPT`, `DEFAULT_MAX_TOKENS`, `DEFAULT_TEMPERATURE` | Config constants (env-overridable). |
-| wire types — `ServerMessage`, `ClientMessage`, `AgentStreamEventBody`, `SendMessage` | The streaming contract shared with the UI client. |
+| wire types — `ServerMessage`, `ClientMessage`, `AgentStreamEventBody`, `QuickReply`, `SendMessage` | The streaming contract shared with the UI client. |
 | `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `definePlan` / `reconcilePlan` / `nextStep`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Also [guided plans](#guided-plans). Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
 
 Cross-session memory is **not** built into `createAssistant`. Pass a Strands
@@ -974,14 +974,44 @@ the lifetime rather than implying a short-lived token.
 
 ## Wire protocol
 
-`send` receives `ServerMessage`s spoken to the browser, unchanged from the
-original Python agent:
+`send` receives `ServerMessage`s spoken to the browser. The shapes come from the
+original Python agent, and changes are additive only:
 
 ```
-{ type: "stream_event", event: { data } | { current_tool_use: { name, tool_use_id } } | { init_event_loop: true } | { complete: true } }
+{ type: "stream_event", event: { data } | { current_tool_use: { name, tool_use_id } } | { init_event_loop: true } | { suggestions: [{ label, value?, action? }] } | { complete: true } }
 { type: "complete", session_id }
 { type: "error", error, message? }
 ```
+
+The browser sends a `ClientMessage`:
+
+```
+{ request, session_id, user_id?, reply?: { label, value?, action? } }
+```
+
+### Quick replies
+
+Pass `suggestions` to `handleUserMessage` (or `streamTurn`) to offer replies the
+user can tap. They go out once, after the text and before `complete`. With none,
+the frames are exactly what they were before.
+
+```ts
+await handleUserMessage(agent, {
+  request, sessionId, send,
+  suggestions: [{ label: 'Full sun', value: '8' }, { label: 'Not sure', action: 'not_sure' }],
+});
+```
+
+A [guided plan](#guided-plans)'s `nextStep(...).quickReplies` has the same shape
+and can be passed as is.
+
+When a chip is tapped, the client sends its label as `request`, so the message
+reads like any other, and the whole chip as `reply`. Typed messages have no
+`reply`. **A `reply` comes from the browser:** check that it is one you offered
+before acting on its `value` or `action`.
+
+`@readysetcloud/ui/chat` shows suggestions as chips. Older versions of it ignore
+them. The shared rsc-core runtime does not offer any or read `reply`.
 
 ## Environment
 
