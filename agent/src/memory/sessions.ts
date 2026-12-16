@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PutCommand, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, requireTableName } from '../aws/ddb.js';
+import type { DecisionConfig } from '../decisions/types.js';
 
 // Per-session agent configuration, stored in the single table so the deployed
 // AgentCore runtime stays a GENERIC host: it uploads its code once, then loads
@@ -110,6 +111,8 @@ export interface SessionConfig {
   tools?: string[];
   /** External MCP servers whose tools to attach, keyed by a label. */
   mcpServers?: Record<string, McpServerSpec>;
+  /** Decision backend and thresholds, for `createDecisionClient` (`./decisions`). Holds no secrets. */
+  decisions?: DecisionConfig;
   /** Optional human label for the conversation. */
   title?: string;
   /** Epoch millis the session was created. */
@@ -134,6 +137,8 @@ export interface CreateSessionOptions {
   tools?: string[];
   /** External MCP servers whose tools to attach. */
   mcpServers?: Record<string, McpServerSpec>;
+  /** Decision backend and thresholds, for `createDecisionClient` (`./decisions`). Holds no secrets. */
+  decisions?: DecisionConfig;
   /** Optional human label for the conversation. */
   title?: string;
   /** Override the creation timestamp (epoch millis); defaults to `Date.now()`. */
@@ -170,6 +175,7 @@ export async function createSession(options: CreateSessionOptions): Promise<Sess
     ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
     ...(options.tools !== undefined ? { tools: options.tools } : {}),
     ...(options.mcpServers !== undefined ? { mcpServers: options.mcpServers } : {}),
+    ...(options.decisions !== undefined ? { decisions: options.decisions } : {}),
     ...(options.title !== undefined ? { title: options.title } : {}),
     createdAt: now,
   };
@@ -217,6 +223,7 @@ export async function getSessionConfig(
     maxTokens: item.maxTokens as number | undefined,
     tools: item.tools as string[] | undefined,
     mcpServers: item.mcpServers as Record<string, McpServerSpec> | undefined,
+    decisions: item.decisions as DecisionConfig | undefined,
     title: item.title as string | undefined,
     createdAt: item.createdAt as number,
   };

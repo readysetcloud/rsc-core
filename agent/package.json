@@ -27,6 +27,10 @@
     "./agency": {
       "types": "./dist/agency/index.d.ts",
       "import": "./dist/agency/index.js"
+    },
+    "./decisions": {
+      "types": "./dist/decisions/index.d.ts",
+      "import": "./dist/decisions/index.js"
     }
   },
   "files": [
@@ -39,8 +43,11 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1085.0",
     "@aws-sdk/client-dynamodb": "^3.1085.0",
     "@aws-sdk/client-eventbridge": "^3.1085.0",
+    "@aws-sdk/client-lambda": "^3.1085.0",
+    "@aws-sdk/client-sagemaker-runtime": "^3.1085.0",
     "@aws-sdk/lib-dynamodb": "^3.1085.0",
     "@strands-agents/sdk": "1.9.0",
     "zod": "^4.1.12"
