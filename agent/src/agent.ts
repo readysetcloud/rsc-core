@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Agent,
   BedrockModel,
@@ -16,6 +17,8 @@ import {
 import { DynamoSnapshotStorage } from './memory/dynamo-snapshot-storage.js';
 import { streamTurn, type StrandsStream } from './stream.js';
 import type { QuickReply, SendMessage } from './protocol.js';
+import { applyGuidance, runBeforeTurn, DEFAULT_BEFORE_TURN_TIMEOUT_MS } from './turn.js';
+import type { BeforeTurn, TurnGuidance } from './turn-types.js';
 
 // The assistant factory + turn orchestration. This is the portable core
 // that both an AgentCore Runtime host and any future Lambda-based invoker
@@ -108,8 +111,26 @@ export interface HandleUserMessageOptions {
   sessionId: string;
   /** Callback that pushes each wire-protocol message to the client. */
   send: SendMessage;
-  /** Quick replies to offer once the response has streamed. */
+  /** Quick replies to offer once the response has streamed. Those a `beforeTurn` hook returns win. */
   suggestions?: readonly QuickReply[];
+  /**
+   * A deterministic step to run before the model: it returns context, quick replies and tools for
+   * this turn only. If it throws or runs out of time, the turn goes on without it.
+   */
+  beforeTurn?: BeforeTurn;
+  /** The verified user, passed to `beforeTurn`. */
+  userId?: string;
+  /** The quick reply the user tapped (`ClientMessage.reply`), passed to `beforeTurn`. */
+  reply?: QuickReply;
+  /**
+   * Identifies this turn across services: passed to `beforeTurn`, and to tools as
+   * `context.invocationState.correlationId`. With a hook and no id, one is generated.
+   */
+  correlationId?: string;
+  /** How long `beforeTurn` may take, in ms (default 10000). */
+  beforeTurnTimeoutMs?: number;
+  /** Told when `beforeTurn` fails. Defaults to `console.error`. */
+  onBeforeTurnError?: (error: unknown, correlationId: string) => void;
 }
 
 /**
@@ -124,16 +145,57 @@ export interface HandleUserMessageOptions {
  * turns — a chat connection has no reliable shutdown hook. `flush()` is a no-op
  * when no store has extraction configured.
  *
+ * Pass `beforeTurn` to run a deterministic step first, such as steering the user
+ * through a guided plan (see `guidedPlanTurn` on `./agency`).
+ *
  * The host is expected to construct the agent once per session and reuse it
  * across turns on the same connection.
  */
 export async function handleUserMessage(
   agent: Agent,
-  { request, sessionId, send, suggestions }: HandleUserMessageOptions,
+  options: HandleUserMessageOptions,
 ): Promise<string> {
-  // `agent.stream()` returns an async iterable of Strands events.
-  const stream = agent.stream(request) as unknown as StrandsStream;
-  const response = await streamTurn(stream, { sessionId, send, suggestions });
+  const { request, sessionId, send } = options;
+  const correlationId = options.correlationId ?? (options.beforeTurn ? randomUUID() : undefined);
+  const invocationState = correlationId === undefined ? undefined : { correlationId };
+
+  let guidance: TurnGuidance = {};
+  let undo: () => void = () => {};
+  if (options.beforeTurn && correlationId !== undefined && invocationState !== undefined) {
+    const { beforeTurn, userId, reply, beforeTurnTimeoutMs = DEFAULT_BEFORE_TURN_TIMEOUT_MS } = options;
+    try {
+      const result = await runBeforeTurn(
+        beforeTurn,
+        {
+          sessionId,
+          request,
+          correlationId,
+          ...(userId === undefined ? {} : { userId }),
+          ...(reply === undefined ? {} : { reply }),
+        },
+        beforeTurnTimeoutMs,
+      );
+      undo = await applyGuidance(agent, result, invocationState);
+      // Only once all of it is in place: chips without their context would not match the reply.
+      guidance = result;
+    } catch (error) {
+      if (options.onBeforeTurnError) options.onBeforeTurnError(error, correlationId);
+      else console.error(`beforeTurn failed, continuing without it (correlationId ${correlationId})`, error);
+    }
+  }
+
+  let response: string;
+  try {
+    // `agent.stream()` returns an async iterable of Strands events.
+    const events = invocationState === undefined ? agent.stream(request) : agent.stream(request, { invocationState });
+    response = await streamTurn(events as unknown as StrandsStream, {
+      sessionId,
+      send,
+      suggestions: guidance.suggestions ?? options.suggestions,
+    });
+  } finally {
+    undo();
+  }
 
   await agent.memoryManager?.flush();
 

@@ -14,6 +14,7 @@
 //   agenda          typed goals reconciled from observations, bounded, idempotent
 //   plan            guided plans: milestones and objectives, met by observation
 //   plan-intent     opt-in: the questions that work out which plan a user is on
+//   guided-turn     guided plans wired to a chat's beforeTurn hook
 //   commitments     typed promises with an explicit lifecycle and reconsideration
 //   check-in        the scheduled heartbeat that makes an agent act unprompted
 //   state-store     a revision-checked DynamoDB document per agent for the above
@@ -87,6 +88,17 @@ export {
   type PlanIntent,
   type ResolveIntentOptions,
 } from './plan-intent.js';
+
+export {
+  guidedPlanTurn,
+  GUIDED_ACTIONS,
+  NOT_SURE_ACTION,
+  type GuidedDecisions,
+  type GuidedTurnOptions,
+  type ProposedProgress,
+} from './guided-turn.js';
+
+export type { BeforeTurn, TurnGuidance, TurnInput } from '../turn-types.js';
 
 export {
   openCommitment,

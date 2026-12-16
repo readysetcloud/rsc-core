@@ -8,6 +8,9 @@ export {
   type HandleUserMessageOptions,
 } from './agent.js';
 
+// The pre-model turn hook for chat sessions.
+export type { BeforeTurn, TurnGuidance, TurnInput } from './turn-types.js';
+
 // Autonomous (non-chat) task orchestration — the buffered turn (handleTask) and
 // the host-agnostic run-to-completion orchestrator (runAgentTask).
 export {
