@@ -26,7 +26,7 @@ Strands SDK and `zod`.
 | Export | Purpose |
 | --- | --- |
 | `createAssistant({ sessionId, modelId?, systemPrompt?, temperature?, maxTokens?, tools?, memoryManager?, storage? })` | Builds a Strands `Agent` with a DynamoDB session manager (snapshots) and, when a `memoryManager` is passed, cross-session memory (recall + auto-injection + extraction). |
-| `handleUserMessage(agent, { request, sessionId, send, suggestions? })` | Runs one turn: streams wire messages via `send`, offers any `suggestions` as [quick replies](#quick-replies), flushes the memory manager so the turn is durably captured, returns the assistant text. |
+| `handleUserMessage(agent, { request, sessionId, send, suggestions?, beforeTurn?, … })` | Runs one turn: runs the optional [`beforeTurn` hook](#steering-a-turn-beforeturn), streams wire messages via `send`, offers any `suggestions` as [quick replies](#quick-replies), flushes the memory manager so the turn is durably captured, returns the assistant text. |
 | `createSession({ userId, systemPrompt?, modelId?, temperature?, maxTokens?, title?, tools?, mcpServers?, sessionId?, tableName? })`, `getSessionConfig(sessionId, tableName?)` | Per-session config so a generic host loads prompt/model/tools by `sessionId` at connect (no redeploy to change behavior). `createSession` sets the owner; the host enforces it. `tools` selects first-party tools by name; `mcpServers` attaches external MCP tool sources (see [MCP servers](#mcp-servers-external-tools)). Also on the `./memory` subpath. |
 | `runAgentTask({ taskId, principal, request, buildAgent, … })` | Runs one autonomous (non-chat) task to completion in the host: warm-cache → idempotent claim → `buildAgent` → run → record row → emit result event. See [Autonomous tasks](#autonomous-tasks-non-chat-agents). |
 | `handleTask(agent, { request })` | Buffered sibling of `handleUserMessage`: invokes the agent, flushes memory, returns the final text — no streaming. The single-turn primitive `runAgentTask` wraps. |
@@ -38,7 +38,7 @@ Strands SDK and `zod`.
 | `DynamoSnapshotStorage` | Implements Strands' `SnapshotStorage` port against the single table. |
 | `DEFAULT_MODEL_ID`, `DEFAULT_REGION`, `DEFAULT_SYSTEM_PROMPT`, `DEFAULT_MAX_TOKENS`, `DEFAULT_TEMPERATURE` | Config constants (env-overridable). |
 | wire types — `ServerMessage`, `ClientMessage`, `AgentStreamEventBody`, `QuickReply`, `SendMessage` | The streaming contract shared with the UI client. |
-| `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `definePlan` / `reconcilePlan` / `nextStep`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Also [guided plans](#guided-plans). Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
+| `@readysetcloud/agent/agency` — `definePersistentAgent`, plus the primitives under it: `routeTrigger`, `reconcileAgenda`, `definePlan` / `reconcilePlan` / `nextStep` / `guidedPlanTurn`, `openCommitment` / `advanceCommitment`, `checkInMoment`, `responseDelay`, `readAgentState` / `updateAgentState` | The **persistent agent** type, a build tool you run in your own stack: define an agent type once and get its router and task handler, with trigger rules, human-like pacing, durable agendas and commitments, and scheduled check-ins. Also [guided plans](#guided-plans). Strands-free. See [Persistent agents](#persistent-agents--a-build-tool-readysetcloudagentagency). |
 
 Cross-session memory is **not** built into `createAssistant`. Pass a Strands
 `memoryManager` — the host owns the backend. In rsc-core the AgentCore Runtime
@@ -717,6 +717,73 @@ const personaId = resolvePersona(newPlan, answers, 0.6);   // null when unsure
 const progress = emptyPlanProgress(newPlan, personaId);    // persist it; later turns keep the persona
 ```
 
+**In a chat: `guidedPlanTurn`.** Wires the above to a chat's
+[`beforeTurn` hook](#steering-a-turn-beforeturn): read progress, find the next
+step, give the model the context and the user the chips.
+
+```ts
+import { guidedPlanTurn } from '@readysetcloud/agent/agency';
+
+const beforeTurn = guidedPlanTurn({
+  plans,
+  planId: session.planId,        // or a function of the turn
+  readProgress: (plan, turn) =>  // authoritative, as the user; null when not started
+    readPlanProgress(plan.id, { correlationId: turn.correlationId, signal: turn.signal }),
+});
+
+await handleUserMessage(agent, { request, sessionId, send, userId, reply, correlationId, beforeTurn });
+```
+
+Add `decisions` to settle more per turn, in one call: which plan the user is on,
+whether they want another, and whether they just finished the current objective or
+are unsure about it. Without it, the plan is the one you name.
+
+```ts
+decisions: {
+  decide: ({ state, questions }, turn) => decisionClient.decide({ state, questions }, turn),
+  onPlan: ({ planId, personaId }, turn) => saveSessionPlan(turn.sessionId, planId, personaId),
+},
+```
+
+Add `reviewObjective` and `onProposal` to let users confirm what they finished.
+Your code, not the model, decides what counts as a valid answer and which chips
+show. Both work with or without `decisions`.
+
+```ts
+reviewObjective: async ({ objective, progress, isAnswer, reading }, turn) => {
+  const answer = isAnswer ? await extractAnswer(objective, turn) : undefined;   // your extraction
+  const valid = answer !== undefined && isValidAnswer(objective, answer, progress);
+  return {
+    captured: valid ? answer : undefined,                        // proposed only when set
+    quickReplies: repliesFor(objective, valid),                  // optional: your own chip rules
+  };
+},
+onProposal: (proposal, turn) => saveProposal(turn.sessionId, proposal, { signal: turn.signal }),
+```
+
+- **It never writes progress.** A valid answer is *proposed* through `onProposal`,
+  and only then is the user offered a confirm chip: the ones you return, or a
+  default pair (`GUIDED_ACTIONS.confirm` / `decline`, `value` = objective id). When
+  `reply` carries a confirm action, check it against the proposal you kept, then
+  record it **before** calling `handleUserMessage`, so the turn reads the new
+  progress. Drop the kept proposal on any other message.
+- **Confirm chips are held back.** A chip with `action: 'confirm'` in a plan, or
+  returned by your review, is never sent without a saved proposal. Without
+  `reviewObjective`, such an objective is never proposed. One with no confirm chip is
+  proposed, without captured values, when `decisions` reads the message as done.
+- **You also handle your own objectives' chips.** A tapped quick reply such as
+  "Full sun" is yours to check and record the same way. The one exception is
+  `action: 'not_sure'`, which makes the turn help with the objective.
+- **A switch is always asked first.** `onPlan` is called when the user picks a plan
+  from the chips, when they start one with none in progress, or when their persona
+  becomes clear. It must be remembered, because `planId` is read again next turn. If
+  it fails, the plan is not started and the user is asked to try again.
+- **Failures.** If a decision or review fails, the turn is still steered by the plan
+  and `onError` is told. If progress can't be read, the hook fails and the turn is a
+  normal, unguided one.
+- **Timeouts.** Once the hook runs out of time, `onPlan` and `onProposal` are not
+  called. One already running can't be recalled, so have it honor `turn.signal`.
+
 ### Boundaries and guarantees
 
 - **Observed, not claimed.** The agenda and commitments change only through
@@ -1012,6 +1079,39 @@ before acting on its `value` or `action`.
 
 `@readysetcloud/ui/chat` shows suggestions as chips. Older versions of it ignore
 them. The shared rsc-core runtime does not offer any or read `reply`.
+
+### Steering a turn (`beforeTurn`)
+
+An optional step that runs before the model, so decisions stay in code and the
+model only words the reply. Without one, a turn runs exactly as it always has.
+
+```ts
+await handleUserMessage(agent, {
+  request, sessionId, send,
+  userId, reply, correlationId,          // passed to the hook; all optional
+  beforeTurn: async (turn) => {
+    const order = await getOrder(turn.userId, { correlationId: turn.correlationId, signal: turn.signal });
+    return {
+      context: [`Their open order: ${order.summary}`],   // added to the system prompt
+      suggestions: [{ label: 'Track it' }],              // sent before `complete`
+      tools: order.canCancel ? [cancelOrder] : [],       // available to the model
+    };
+  },
+});
+```
+
+- **One turn only.** Context applies to every model call of the turn and is not
+  saved with the session. Tools are removed afterwards; one that shares a session
+  tool's name stands in for it until then. A tool that should stay available has
+  to be returned each turn.
+- **A failure never costs the user their reply.** If the hook throws or takes longer
+  than `beforeTurnTimeoutMs` (default 10 seconds), none of what it returned is used
+  and the turn runs normally. `onBeforeTurnError` is told (default `console.error`).
+- **Correlation id.** Send `turn.correlationId` on outbound calls. Tools see it as
+  `context.invocationState.correlationId`. One is generated if you don't pass it.
+- **Context goes into the system prompt,** so treat user-written text in it with care.
+
+`guidedPlanTurn` builds this hook for [guided plans](#guided-plans).
 
 ## Environment
 
