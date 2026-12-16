@@ -36,10 +36,10 @@ function setup(options: Partial<GuidedTurnOptions> = {}, answers?: Record<string
   const decisions = {
     decide: vi.fn<GuidedDecisions['decide']>(async () => ({ answers: answers ?? {} })),
     onPlan: vi.fn<GuidedDecisions['onPlan']>(),
-    onProposal: vi.fn<GuidedDecisions['onProposal']>(),
   };
+  const onProposal = vi.fn<NonNullable<GuidedTurnOptions['onProposal']>>();
   const hook = guidedPlanTurn({
-    plans, planId: 'garden', readProgress, onError: (e) => void errors.push(e),
+    plans, planId: 'garden', readProgress, onProposal, onError: (e) => void errors.push(e),
     ...(answers === undefined ? {} : { decisions }),
     ...options,
   });
@@ -47,7 +47,7 @@ function setup(options: Partial<GuidedTurnOptions> = {}, answers?: Record<string
     const guidance = ((await hook(turn(input))) ?? null) as TurnGuidance | null;
     return { guidance, context: guidance?.context?.join('\n') ?? '', labels: guidance?.suggestions?.map((s) => s.label) ?? [] };
   };
-  return { run, readProgress, decisions, errors };
+  return { run, readProgress, decisions, onProposal, errors };
 }
 
 describe('guidedPlanTurn without a decision client', () => {
@@ -107,9 +107,9 @@ describe('guidedPlanTurn with a decision client', () => {
   });
 
   it('proposes a finished objective and offers to confirm it, recording nothing', async () => {
-    const { run, decisions } = setup(onGarden, { switch: sure('stay'), objective: sure('done') });
+    const { run, onProposal } = setup(onGarden, { switch: sure('stay'), objective: sure('done') });
     const { guidance, context } = await run();
-    expect(decisions.onProposal).toHaveBeenCalledWith({ planId: 'garden', objectiveId: 'sun', status: 'done' }, expect.objectContaining({ correlationId: 'c-1' }));
+    expect(onProposal).toHaveBeenCalledWith({ planId: 'garden', objectiveId: 'sun', status: 'done' }, expect.objectContaining({ correlationId: 'c-1' }));
     expect(guidance?.suggestions?.map((s) => [s.action, s.value])).toEqual([[GUIDED_ACTIONS.confirm, 'sun'], [GUIDED_ACTIONS.decline, 'sun']]);
     expect(context).toContain('Ask them to confirm it');
     // Still the current step: only the host's record moves it on.
@@ -117,8 +117,8 @@ describe('guidedPlanTurn with a decision client', () => {
   });
 
   it('offers no confirm chip when the host could not keep the proposal', async () => {
-    const { run, decisions, errors } = setup(onGarden, { switch: sure('stay'), objective: sure('done') });
-    decisions.onProposal.mockRejectedValueOnce(new Error('table down'));
+    const { run, onProposal, errors } = setup(onGarden, { switch: sure('stay'), objective: sure('done') });
+    onProposal.mockRejectedValueOnce(new Error('table down'));
     expect((await run()).guidance?.suggestions).toEqual(sunChips);
     expect(errors).toEqual([new Error('table down')]);
   });
@@ -126,7 +126,7 @@ describe('guidedPlanTurn with a decision client', () => {
   it('proposes nothing on an unsure answer, and helps on "not sure"', async () => {
     const unsure = setup(onGarden, { switch: sure('stay'), objective: { choice: 'done', confidence: 0.3 } });
     expect((await unsure.run()).guidance?.suggestions).toEqual(sunChips);
-    expect(unsure.decisions.onProposal).not.toHaveBeenCalled();
+    expect(unsure.onProposal).not.toHaveBeenCalled();
     expect((await setup(onGarden, { switch: sure('stay'), objective: sure('not_sure') }).run()).context).toContain('not sure about [sun]');
   });
 
@@ -170,12 +170,12 @@ describe('guidedPlanTurn with a decision client', () => {
   });
 
   it('ignores a made-up plan chip, and does not classify a confirm tap', async () => {
-    const { run, decisions } = setup(onGarden, {});
+    const { run, decisions, onProposal } = setup(onGarden, {});
     expect((await run({ reply: { label: 'x', value: 'nope', action: GUIDED_ACTIONS.choosePlan } })).guidance?.suggestions).toEqual(sunChips);
     await run({ reply: { label: 'Yes', value: 'sun', action: GUIDED_ACTIONS.confirm } });
     expect(decisions.decide).not.toHaveBeenCalled();
     expect(decisions.onPlan).not.toHaveBeenCalled();
-    expect(decisions.onProposal).not.toHaveBeenCalled();
+    expect(onProposal).not.toHaveBeenCalled();
   });
 
   it('learns the persona of a plan in progress once it is clear', async () => {
@@ -189,5 +189,143 @@ describe('guidedPlanTurn with a decision client', () => {
     decisions.decide.mockRejectedValueOnce(new Error('timeout'));
     expect((await run()).guidance?.suggestions).toEqual(sunChips);
     expect(errors).toEqual([new Error('timeout')]);
+  });
+});
+
+describe('when a plan cannot be saved', () => {
+  const sure = (choice: string): DecisionAnswer => ({ choice, confidence: 0.9 });
+
+  it('does not start a plan the user described', async () => {
+    const { run, decisions, errors } = setup({ planId: null }, { plan: sure('okra') });
+    decisions.onPlan.mockRejectedValueOnce(new Error('table down'));
+    const { guidance, context } = await run();
+    expect(context).toContain('could not be started');
+    expect(context).not.toContain('next:');
+    expect(guidance?.suggestions).toEqual([{ label: 'Grow okra', value: 'okra', action: 'choose_plan' }]);
+    expect(errors).toEqual([new Error('table down')]);
+  });
+
+  it('does not switch to a plan the user tapped', async () => {
+    const { run, decisions } = setup({}, {});
+    decisions.onPlan.mockRejectedValueOnce(new Error('table down'));
+    const { guidance, context } = await run({ reply: { label: 'Switch', value: 'okra', action: GUIDED_ACTIONS.choosePlan } });
+    expect(context).toContain('could not be started');
+    expect(context).not.toContain('next:');
+    expect(guidance?.suggestions).toEqual([{ label: 'Grow okra', value: 'okra', action: 'choose_plan' }]);
+  });
+});
+
+describe('after the hook has timed out', () => {
+  const sure = (choice: string): DecisionAnswer => ({ choice, confidence: 0.9 });
+
+  it.each([
+    ['a plan to start', { planId: null }, { plan: sure('okra') }],
+    ['a finished objective', { readProgress: async () => matched }, { switch: sure('stay'), objective: sure('done') }],
+  ])('a late decision saves nothing: %s', async (_what, options, answers) => {
+    const { run, decisions, onProposal, errors } = setup(options, answers);
+    const controller = new AbortController();
+    let answer!: () => void;
+    decisions.decide.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ answers }); }));
+    const late = run({ signal: controller.signal });
+    await vi.waitFor(() => expect(decisions.decide).toHaveBeenCalled());
+    controller.abort(new Error('too slow'));
+    answer();
+    await expect(late).rejects.toThrow('too slow');
+    expect(decisions.onPlan).not.toHaveBeenCalled();
+    expect(onProposal).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+  });
+
+  it('a late progress read or review saves nothing', async () => {
+    const controller = new AbortController();
+    const slow = <T,>(value: T) => async () => { controller.abort(new Error('too slow')); return value; };
+    const tapped = setup({ readProgress: slow(null) }, {});
+    await expect(tapped.run({ signal: controller.signal, reply: { label: 'x', value: 'okra', action: 'choose_plan' } })).rejects.toThrow('too slow');
+    expect(tapped.decisions.onPlan).not.toHaveBeenCalled();
+
+    const second = new AbortController();
+    const late = setup({ reviewObjective: async () => { second.abort(new Error('too slow')); return { captured: { sun: '8' } }; } });
+    await expect(late.run({ signal: second.signal })).rejects.toThrow('too slow');
+    expect(late.onProposal).not.toHaveBeenCalled();
+  });
+});
+
+describe('objectives with their own confirm chip', () => {
+  const confirmChip: QuickReply = { label: 'I planted them', action: 'confirm' };
+  const chips: QuickReply[] = [
+    { label: 'Seedlings planted', action: 'propose', value: 'transplant' },
+    { label: 'Still indoors', action: 'blocked' },
+    { label: 'Not sure', action: 'not_sure' },
+  ];
+  const planting = definePlan({
+    id: 'planting',
+    milestones: [{
+      id: 'in', check: 'Planted',
+      objectives: [{ id: 'plant', prompt: 'Have you planted?', captures: ['method'], quickReplies: [...chips, confirmChip] }],
+    }],
+  });
+  const base = { plans: [planting], planId: 'planting' };
+  const saysDone = { objective: { choice: 'done', confidence: 0.99 } };
+  // A host policy in the shape of a validated-capture contract: only an allowed value can be confirmed.
+  const reviewObjective: GuidedTurnOptions['reviewObjective'] = ({ objective }, { reply }) => {
+    const ready = reply?.action === 'propose';
+    return {
+      captured: ready ? { method: reply?.value } : undefined,
+      quickReplies: objective.quickReplies?.filter((r) => (r.action === 'confirm') === ready),
+    };
+  };
+
+  it('never offers it without a review, even when the decision client says done', async () => {
+    expect((await setup(base).run()).guidance?.suggestions).toEqual(chips);
+    const { run, onProposal } = setup(base, saysDone);
+    expect((await run({ request: 'Still indoors', reply: chips[1] })).guidance?.suggestions).toEqual(chips);
+    expect(onProposal).not.toHaveBeenCalled();
+  });
+
+  it.each([['with', saysDone], ['without', undefined]])('offers it once a valid answer is saved, %s a decision client', async (_how, answers) => {
+    const { run, onProposal } = setup({ ...base, reviewObjective }, answers);
+    const { guidance, context } = await run({ request: 'Seedlings planted', reply: chips[0] });
+    expect(onProposal).toHaveBeenCalledExactlyOnceWith(
+      { planId: 'planting', objectiveId: 'plant', status: 'done', captured: { method: 'transplant' } }, expect.anything());
+    expect(guidance?.suggestions).toEqual([confirmChip]);
+    expect(context).toContain('{"method":"transplant"}');
+  });
+
+  it('refuses a blocked answer whatever the decision client says', async () => {
+    const { run, onProposal } = setup({ ...base, reviewObjective }, saysDone);
+    expect((await run({ request: 'Still indoors', reply: chips[1] })).guidance?.suggestions).toEqual(chips);
+    expect(onProposal).not.toHaveBeenCalled();
+  });
+
+  it('holds back a confirm chip the review returns without an accepted answer, or that could not be saved', async () => {
+    const careless = setup({ ...base, reviewObjective: () => ({ quickReplies: [...chips, confirmChip], context: ['Ask for a date.'] }) });
+    const { guidance, context } = await careless.run();
+    expect(guidance?.suggestions).toEqual(chips);
+    expect(context).toContain('Ask for a date.');
+
+    const unsaved = setup({ ...base, reviewObjective });
+    unsaved.onProposal.mockRejectedValueOnce(new Error('table down'));
+    const after = await unsaved.run({ reply: chips[0] });
+    expect(after.guidance?.suggestions).toEqual(chips);
+    expect(after.context).not.toContain('ask them to confirm');
+  });
+
+  it('keeps steering, with no confirm chip, when the review fails', async () => {
+    const { run, errors } = setup({ ...base, reviewObjective: () => { throw new Error('extractor down'); } });
+    expect((await run()).guidance?.suggestions).toEqual(chips);
+    expect(errors).toEqual([new Error('extractor down')]);
+  });
+
+  it('does not read a confirm tap as an answer to the next objective', async () => {
+    const review = vi.fn(() => ({ captured: { method: 'transplant' } }));
+    const { run, decisions, onProposal } = setup({ ...base, reviewObjective: review }, saysDone);
+    expect((await run({ request: 'Use this spot', reply: { label: 'Use this spot', action: 'confirm' } })).guidance?.suggestions).toEqual(chips);
+    expect(decisions.decide).not.toHaveBeenCalled();
+    expect(review).toHaveBeenCalledWith(expect.objectContaining({ isAnswer: false }), expect.anything());
+    expect(onProposal).not.toHaveBeenCalled();
+  });
+
+  it('insists on somewhere to save what the review accepts', () => {
+    expect(() => guidedPlanTurn({ ...base, readProgress: async () => null, reviewObjective })).toThrow(/needs onProposal/);
   });
 });

@@ -742,24 +742,47 @@ are unsure about it. Without it, the plan is the one you name.
 decisions: {
   decide: ({ state, questions }, turn) => decisionClient.decide({ state, questions }, turn),
   onPlan: ({ planId, personaId }, turn) => saveSessionPlan(turn.sessionId, planId, personaId),
-  onProposal: (proposal, turn) => saveProposal(turn.sessionId, proposal),
 },
 ```
 
-- **It never writes progress.** A finished objective is *proposed* through
-  `onProposal`, and the user is offered a confirm chip (`GUIDED_ACTIONS.confirm`,
-  `value` = objective id). When `reply` carries that action, check it against the
-  proposal you kept, then record it **before** calling `handleUserMessage`, so the
-  turn reads the new progress.
+Add `reviewObjective` and `onProposal` to let users confirm what they finished.
+Your code, not the model, decides what counts as a valid answer and which chips
+show. Both work with or without `decisions`.
+
+```ts
+reviewObjective: async ({ objective, progress, isAnswer, reading }, turn) => {
+  const answer = isAnswer ? await extractAnswer(objective, turn) : undefined;   // your extraction
+  const valid = answer !== undefined && isValidAnswer(objective, answer, progress);
+  return {
+    captured: valid ? answer : undefined,                        // proposed only when set
+    quickReplies: repliesFor(objective, valid),                  // optional: your own chip rules
+  };
+},
+onProposal: (proposal, turn) => saveProposal(turn.sessionId, proposal, { signal: turn.signal }),
+```
+
+- **It never writes progress.** A valid answer is *proposed* through `onProposal`,
+  and only then is the user offered a confirm chip: the ones you return, or a
+  default pair (`GUIDED_ACTIONS.confirm` / `decline`, `value` = objective id). When
+  `reply` carries a confirm action, check it against the proposal you kept, then
+  record it **before** calling `handleUserMessage`, so the turn reads the new
+  progress. Drop the kept proposal on any other message.
+- **Confirm chips are held back.** A chip with `action: 'confirm'` in a plan, or
+  returned by your review, is never sent without a saved proposal. Without
+  `reviewObjective`, such an objective is never proposed. One with no confirm chip is
+  proposed, without captured values, when `decisions` reads the message as done.
 - **You also handle your own objectives' chips.** A tapped quick reply such as
   "Full sun" is yours to check and record the same way. The one exception is
   `action: 'not_sure'`, which makes the turn help with the objective.
 - **A switch is always asked first.** `onPlan` is called when the user picks a plan
   from the chips, when they start one with none in progress, or when their persona
-  becomes clear. It must be remembered, because `planId` is read again next turn.
-- **Failures.** If a decision step fails, the turn is still steered by the plan and
-  `onError` is told. If progress can't be read, the hook fails and the turn is a
+  becomes clear. It must be remembered, because `planId` is read again next turn. If
+  it fails, the plan is not started and the user is asked to try again.
+- **Failures.** If a decision or review fails, the turn is still steered by the plan
+  and `onError` is told. If progress can't be read, the hook fails and the turn is a
   normal, unguided one.
+- **Timeouts.** Once the hook runs out of time, `onPlan` and `onProposal` are not
+  called. One already running can't be recalled, so have it honor `turn.signal`.
 
 ### Boundaries and guarantees
 

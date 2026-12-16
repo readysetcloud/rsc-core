@@ -93,8 +93,11 @@ export {
   guidedPlanTurn,
   GUIDED_ACTIONS,
   NOT_SURE_ACTION,
+  CONFIRM_ACTION,
   type GuidedDecisions,
   type GuidedTurnOptions,
+  type ObjectiveReview,
+  type ObjectiveReviewInput,
   type ProposedProgress,
 } from './guided-turn.js';
 
