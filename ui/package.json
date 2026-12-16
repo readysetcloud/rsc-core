@@ -1,6 +1,6 @@
 {
   "name": "@readysetcloud/ui",
-  "version": "0.7.11",
+  "version": "0.7.12",
   "description": "Shared design tokens, UI components, and Cognito auth for Ready, Set, Cloud apps",
   "license": "MIT",
   "type": "module",
@@ -13,6 +13,7 @@
     "access": "public"
   },
   "files": [
+    "AGENTS.md",
     "assets",
     "dist",
     "styles",
@@ -34,6 +35,8 @@
       "types": "./dist/chat/index.d.ts",
       "import": "./dist/chat/index.js"
     },
+    "./favicon.svg": "./assets/favicon.svg",
+    "./cloud-logo.svg": "./assets/cloud-logo.svg",
     "./service-registry.json": "./service-registry.json",
     "./styles.css": "./styles/index.css",
     "./tokens.css": "./styles/tokens.css",

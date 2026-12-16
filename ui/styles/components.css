@@ -307,7 +307,8 @@
 .toast-viewport {
   position: fixed;
   z-index: 100;
-  bottom: calc(1rem + env(safe-area-inset-bottom));
+  /* Apps with fixed bottom chrome raise this on :root so toasts clear it. */
+  bottom: calc(var(--toast-offset-bottom, 1rem) + env(safe-area-inset-bottom));
   right: 1rem;
   display: flex;
   flex-direction: column;
@@ -1074,6 +1075,7 @@
 
 .app-nav-actions {
   flex: 0 0 auto;
+  margin-left: auto; /* right edge even when no nav items fill the row */
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -1432,6 +1434,7 @@
 
   .app-nav-side .app-nav-actions {
     margin-top: auto;
+    margin-left: 0;
     flex-wrap: wrap;
     justify-content: flex-start;
   }
@@ -1483,6 +1486,7 @@
   }
 
   .app-nav-actions {
+    margin-left: 0;
     flex-wrap: wrap;
     justify-content: center;
   }

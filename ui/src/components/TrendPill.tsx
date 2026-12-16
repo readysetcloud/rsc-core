@@ -20,6 +20,10 @@ const ARROW_DOWN = 'M3 5.5 8 10.5 13 5.5';
  * encodes whether the change is an improvement — pass `invert` for metrics
  * where down is good. A zero delta renders the neutral pill with no arrow.
  * Children override the default formatted label.
+ *
+ * Screen readers hear "Trend improving: +6.3%" in place, since color carries
+ * that meaning visually. Not a live region; pass `role="status"` to announce
+ * changes as they happen.
  */
 export function TrendPill({
   delta,
@@ -38,12 +42,6 @@ export function TrendPill({
   return (
     <span
       className={cx('trend-pill', `trend-pill-${sentiment}`, className)}
-      role="status"
-      aria-label={
-        direction === 'neutral'
-          ? 'No change'
-          : `Trend ${sentiment === 'positive' ? 'improving' : 'declining'}: ${label}`
-      }
       {...rest}
     >
       {direction !== 'neutral' && (
@@ -58,7 +56,17 @@ export function TrendPill({
           />
         </svg>
       )}
-      {label}
+      {direction === 'neutral' ? (
+        <>
+          <span className="sr-only">No change</span>
+          <span aria-hidden="true">{label}</span>
+        </>
+      ) : (
+        <>
+          <span className="sr-only">{`Trend ${sentiment === 'positive' ? 'improving' : 'declining'}: `}</span>
+          {label}
+        </>
+      )}
     </span>
   );
 }

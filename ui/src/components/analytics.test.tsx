@@ -14,9 +14,16 @@ describe('StatusBadge', () => {
   it('renders the tone class and label', () => {
     render(<StatusBadge tone="success">Stable</StatusBadge>);
 
-    const badge = screen.getByRole('status');
+    const badge = screen.getByText('Stable');
     expect(badge.className).toContain('status-badge-success');
-    expect(badge.textContent).toContain('Stable');
+  });
+
+  it('is a live region only when the caller asks for one', () => {
+    const { rerender } = render(<StatusBadge>Draft</StatusBadge>);
+    expect(screen.queryByRole('status')).toBeNull();
+
+    rerender(<StatusBadge role="status">Draft</StatusBadge>);
+    expect(screen.getByRole('status').textContent).toBe('Draft');
   });
 
   it('hides the icon from assistive tech', () => {
@@ -31,7 +38,7 @@ describe('TrendPill', () => {
   it('renders an improvement as positive with a plus sign', () => {
     render(<TrendPill delta={6.3} />);
 
-    const pill = screen.getByRole('status');
+    const pill = screen.getByText('+6.3%');
     expect(pill.className).toContain('trend-pill-positive');
     expect(pill.textContent).toContain('+6.3%');
   });
@@ -39,22 +46,34 @@ describe('TrendPill', () => {
   it('treats a falling inverted metric as an improvement', () => {
     render(<TrendPill delta={-0.4} invert />);
 
-    const pill = screen.getByRole('status');
+    const pill = screen.getByText('-0.4%');
     expect(pill.className).toContain('trend-pill-positive');
-    expect(pill.textContent).toContain('-0.4%');
+    expect(pill.textContent).toBe('Trend improving: -0.4%');
   });
 
   it('treats a rising inverted metric as a decline', () => {
     render(<TrendPill delta={2.1} invert />);
 
-    expect(screen.getByRole('status').className).toContain('trend-pill-negative');
+    const pill = screen.getByText('+2.1%');
+    expect(pill.className).toContain('trend-pill-negative');
+    expect(pill.textContent).toBe('Trend declining: +2.1%');
   });
 
   it('renders a zero delta as neutral with no arrow', () => {
     const { container } = render(<TrendPill delta={0} />);
 
-    expect(screen.getByRole('status').className).toContain('trend-pill-neutral');
+    expect(container.querySelector('.trend-pill-neutral')).not.toBeNull();
     expect(container.querySelector('svg')).toBeNull();
+    expect(screen.getByText('No change').className).toBe('sr-only');
+    expect(screen.getByText('0.0%').getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('is a live region only when the caller asks for one', () => {
+    const { rerender } = render(<TrendPill delta={1} />);
+    expect(screen.queryByRole('status')).toBeNull();
+
+    rerender(<TrendPill delta={1} role="status" />);
+    expect(screen.getByRole('status')).toBeDefined();
   });
 });
 
@@ -153,6 +172,26 @@ describe('sparkline core', () => {
 
     renderSparkline(host, [1]);
     expect(host.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('SegmentedControl option title', () => {
+  it('explains a disabled option through its title', () => {
+    render(
+      <SegmentedControl
+        aria-label="Version"
+        value="original"
+        onChange={() => {}}
+        options={[
+          { value: 'original', label: 'Original' },
+          { value: 'enhanced', label: 'Enhanced', disabled: true, title: 'Enhance this recording to compare' }
+        ]}
+      />
+    );
+    const enhanced = screen.getByRole('button', { name: 'Enhanced' }) as HTMLButtonElement;
+    expect(enhanced.disabled).toBe(true);
+    expect(enhanced.title).toBe('Enhance this recording to compare');
+    expect(screen.getByRole('button', { name: 'Original' }).hasAttribute('title')).toBe(false);
   });
 });
 

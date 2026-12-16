@@ -2,13 +2,18 @@
    icons, and that the default top layout stays flat. The vanilla build has its
    own parity tests in nav-browser.test.ts. */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppNav, type AppNavItem, type AppNavLinkProps } from './AppNav';
+import { stubSystemTheme } from './theme.testing';
 
 afterEach(() => {
   cleanup();
   document.documentElement.removeAttribute('data-theme');
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const sideItems: AppNavItem[] = [
@@ -156,5 +161,101 @@ describe('AppNav side layout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle navigation' }));
     fireEvent.pointerDown(document.body.querySelector('.profile-menu-modal .app-nav-sign-out-action')!);
     expect(container.querySelector('.app-nav-collapse-open')).toBeTruthy();
+  });
+});
+
+describe('AppNav theme', () => {
+  const toggle = () => screen.getByRole('button', { name: /^Switch to/ });
+  const docTheme = () => document.documentElement.getAttribute('data-theme');
+
+  it('resolves the system theme, so the first click under a dark OS goes light', () => {
+    stubSystemTheme(true);
+    const onThemeChange = vi.fn();
+    render(<AppNav appName="RSC" onThemeChange={onThemeChange} />);
+    expect(docTheme()).toBeNull();
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to light theme');
+
+    fireEvent.click(toggle());
+    expect(onThemeChange).toHaveBeenCalledWith('light');
+    expect(docTheme()).toBe('light');
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to dark theme');
+  });
+
+  it('follows an OS theme change until the visitor picks a theme', () => {
+    const system = stubSystemTheme(false);
+    render(<AppNav appName="RSC" />);
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to dark theme');
+    act(() => system.set(true));
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to light theme');
+
+    fireEvent.click(toggle());
+    act(() => system.set(false));
+    act(() => system.set(true));
+    expect(docTheme()).toBe('light');
+    cleanup();
+    expect(system.listeners.size).toBe(0);
+  });
+
+  it('remembers the choice across mounts, over defaultTheme', () => {
+    const first = render(<AppNav appName="RSC" defaultTheme="light" />);
+    expect(localStorage.getItem('rsc:theme')).toBeNull();
+    fireEvent.click(toggle());
+    expect(localStorage.getItem('rsc:theme')).toBe('dark');
+    first.unmount();
+    document.documentElement.removeAttribute('data-theme');
+
+    render(<AppNav appName="RSC" defaultTheme="light" />);
+    expect(docTheme()).toBe('dark');
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to light theme');
+  });
+
+  it('ignores an unrecognised saved value', () => {
+    localStorage.setItem('rsc:theme', 'sepia');
+    render(<AppNav appName="RSC" defaultTheme="light" />);
+    expect(docTheme()).toBe('light');
+  });
+
+  it('neither reads nor saves a choice the app owns', () => {
+    localStorage.setItem('rsc:theme', 'dark');
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const { unmount } = render(<AppNav appName="RSC" theme="light" />);
+    expect(docTheme()).toBe('light');
+    fireEvent.click(toggle());
+    expect(docTheme()).toBe('light');
+    unmount();
+
+    render(<AppNav appName="RSC" defaultTheme="light" applyThemeToDocument={false} />);
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to dark theme');
+    fireEvent.click(toggle());
+    expect(getItem).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('still toggles when storage is blocked', () => {
+    const blocked = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    render(<AppNav appName="RSC" defaultTheme="light" />);
+    fireEvent.click(toggle());
+    expect(docTheme()).toBe('dark');
+  });
+
+  it('hydrates server markup without a mismatch when a theme is saved', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    container.innerHTML = renderToString(<AppNav appName="RSC" services={[]} />);
+    localStorage.setItem('rsc:theme', 'dark');
+    const onRecoverableError = vi.fn();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<AppNav appName="RSC" services={[]} />, { container, hydrate: true, onRecoverableError });
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+    expect(docTheme()).toBe('dark');
+    expect(toggle().getAttribute('aria-label')).toBe('Switch to light theme');
+    cleanup();
+    container.remove();
   });
 });

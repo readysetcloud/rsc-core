@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useAgentChat, type UseAgentChatOptions } from './useAgentChat';
 import { ChatMessage } from './ChatMessage';
+import { Button } from '../components/Button';
 
 // A drop-in chat surface built on useAgentChat. Apps pass the same options the
 // hook takes (sessionId, userId, getConnectionUrl). Styling uses the
@@ -140,9 +141,9 @@ export function Chat({ title = 'Assistant', initialQuery, ...options }: ChatProp
           rows={2}
           disabled={disabled}
         />
-        <button className="btn-primary" onClick={handleSend} disabled={disabled || !inputText.trim()}>
+        <Button onClick={handleSend} disabled={disabled || !inputText.trim()}>
           {isLoading ? 'Sending…' : 'Send'}
-        </button>
+        </Button>
       </div>
     </div>
   );

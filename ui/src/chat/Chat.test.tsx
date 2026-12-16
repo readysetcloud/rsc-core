@@ -64,6 +64,14 @@ const type = (value: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 };
 
+describe('Chat composer', () => {
+  it('renders Send as a full shared button, not just its color', async () => {
+    await open();
+    expect([...chip('Send').classList]).toEqual(expect.arrayContaining(['btn', 'btn-primary']));
+    expect(chip('Send').type).toBe('button');
+  });
+});
+
 describe('Chat quick replies', () => {
   it('shows chips as buttons once the turn completes', async () => {
     const socket = await open();

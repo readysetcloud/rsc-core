@@ -26,6 +26,7 @@
  */
 
 import { getVisibleServices, readySetCloudServices, type RscService } from '../services/registry';
+import { readStoredTheme, storeTheme, systemPrefersDark, watchSystemTheme } from './theme';
 
 export type AppNavTheme = 'light' | 'dark' | 'system';
 export type AppNavAuthState = 'none' | 'anonymous' | 'authenticated';
@@ -89,8 +90,20 @@ export interface AppNavOptions {
   signInAction?: AppNavAction;
   signUpAction?: AppNavAction;
   signOutAction?: AppNavAction;
+  /**
+   * Controls the theme from the app. The nav then neither reads nor saves the
+   * visitor's choice; persist it yourself from `onThemeChange`.
+   */
   theme?: AppNavTheme;
+  /**
+   * Theme until the visitor picks one (default `system`). Their pick is saved
+   * in localStorage under `rsc:theme` and wins over this on later visits.
+   */
   defaultTheme?: AppNavTheme;
+  /**
+   * Write the theme to `<html data-theme>` (default `true`). With `false` the
+   * app owns applying it, so the nav doesn't read or save a choice either.
+   */
   applyThemeToDocument?: boolean;
   onThemeChange?: (theme: AppNavTheme) => void;
   onProfileClick?: () => void;
@@ -108,7 +121,7 @@ export interface AppNavHandle {
   update(options: Partial<AppNavOptions>): void;
   /** The theme currently applied by the nav. */
   getTheme(): AppNavTheme;
-  /** Programmatically set the theme (mirrors the toggle button). */
+  /** Programmatically set the theme (mirrors the toggle button, so the choice is saved). */
   setTheme(theme: AppNavTheme): void;
   /** Remove the nav and its dialogs and detach all listeners. */
   destroy(): void;
@@ -133,12 +146,15 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
   let opts: AppNavOptions = { ...options };
 
   // Controlled theme wins; otherwise the nav tracks its own (uncontrolled) theme.
-  let uncontrolledTheme: AppNavTheme = opts.defaultTheme ?? 'system';
+  // It is remembered only while the nav also applies it; otherwise the app owns it.
+  const remembersTheme = () => opts.theme === undefined && opts.applyThemeToDocument !== false;
+  let uncontrolledTheme: AppNavTheme = (remembersTheme() ? readStoredTheme() : null) ?? opts.defaultTheme ?? 'system';
   let launcherOpen = false;
   let profileOpen = false;
   let mobileNavOpen = false;
 
   const currentTheme = (): AppNavTheme => opts.theme ?? uncontrolledTheme;
+  const isDark = () => (currentTheme() === 'system' ? systemPrefersDark() : currentTheme() === 'dark');
 
   const applyTheme = () => {
     if (opts.applyThemeToDocument === false || typeof document === 'undefined') return;
@@ -151,8 +167,9 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
   };
 
   const toggleTheme = () => {
-    const next: AppNavTheme = currentTheme() === 'dark' ? 'light' : 'dark';
+    const next: AppNavTheme = isDark() ? 'light' : 'dark';
     if (opts.theme === undefined) uncontrolledTheme = next;
+    if (remembersTheme()) storeTheme(next);
     opts.onThemeChange?.(next);
     applyTheme();
     render();
@@ -196,7 +213,6 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
     } = opts;
 
     const isSide = layout === 'side';
-    const theme = currentTheme();
     const visibleServices = getVisibleServices(services);
     const visibleNavItems = navItems.filter((item) => item.visible !== false);
     const resolvedAuthState: AppNavAuthState = authState ?? (user ? 'authenticated' : 'none');
@@ -296,12 +312,8 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
       actions.appendChild(launcherBtn);
     }
 
-    const themeBtn = h('button', {
-      type: 'button',
-      class: 'app-nav-icon-btn',
-      'aria-label': `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`
-    });
-    themeBtn.appendChild(icon(theme === 'dark' ? ICON_PATHS.sun : ICON_PATHS.moon));
+    themeBtn = h('button', { type: 'button', class: 'app-nav-icon-btn' });
+    syncThemeButton();
     themeBtn.addEventListener('click', toggleTheme);
     actions.appendChild(themeBtn);
 
@@ -360,6 +372,15 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
   }
 
   let headerEl: El | null = null;
+  let themeBtn: El | null = null;
+
+  // Separate from render() so an OS theme flip doesn't rebuild the nav under the user's focus.
+  function syncThemeButton() {
+    const dark = isDark();
+    themeBtn?.setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} theme`);
+    themeBtn?.replaceChildren(icon(dark ? ICON_PATHS.sun : ICON_PATHS.moon));
+  }
+  const unwatchSystemTheme = watchSystemTheme(syncThemeButton);
 
   // pointerdown, not click: iOS Safari doesn't dispatch click from non-interactive content.
   const onDocumentPointerDown = (event: Event) => {
@@ -386,11 +407,13 @@ export function mountAppNav(target: string | El, options: AppNavOptions): AppNav
     setTheme(theme) {
       if (opts.theme === undefined) uncontrolledTheme = theme;
       else opts.theme = theme;
+      if (remembersTheme()) storeTheme(theme);
       applyTheme();
       render();
     },
     destroy() {
       document.removeEventListener('pointerdown', onDocumentPointerDown);
+      unwatchSystemTheme();
       closeDialog(launcherDialog);
       closeDialog(profileDialog);
       launcherDialog?.remove();

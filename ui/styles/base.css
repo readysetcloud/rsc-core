@@ -38,7 +38,9 @@ code, kbd, pre, samp {
   font-family: var(--font-mono);
 }
 
-/* Fluid heading scale — right-sized on a 375px phone and a 27" display */
+/* Fluid heading scale — right-sized on a 375px phone and a 27" display.
+   Tailwind's preflight resets these, so tailwind-preset.cjs repeats them in its
+   base layer. Change both together (styles.test.tsx compares them). */
 h1 { font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.75rem); font-weight: 700; }
 h2 { font-size: clamp(1.4rem, 1.05rem + 1.6vw, 2rem); font-weight: 700; }
 h3 { font-size: clamp(1.2rem, 1rem + 0.9vw, 1.5rem); font-weight: 600; }
